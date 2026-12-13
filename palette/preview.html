@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painted Swatches</title>
+<style>
+  /* Waltograph, same as the booth: the installed copy, or ../fonts/waltograph42.otf */
+  @font-face {
+    font-family: "Waltograph";
+    src: local("Waltograph"), local("Waltograph Regular"), local("Waltograph-Regular"), local("Waltograph UI"),
+         url("../fonts/waltograph42.otf") format("opentype");
+  }
+  /* copied from the booth so the rail looks the way it does there */
+  :root {
+    --glass: rgba(14, 18, 48, 0.55);
+    --glass-edge: rgba(255, 255, 255, 0.18);
+    --text: #f4f6ff;
+    --text-dim: rgba(244, 246, 255, 0.72);
+    --font: "Waltograph", "Chalkboard SE", cursive, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: var(--font); color: var(--text);
+    background: #0b1030 url("../art/backdrop.jpg") center / cover fixed;
+    display: grid; place-items: center; padding: 24px 16px;
+  }
+  .wrap { display: flex; gap: 40px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .frame {
+    position: relative; width: min(780px, 100%); height: 580px;
+    border-radius: 22px; overflow: hidden;
+    background: linear-gradient(160deg, #2b2f45, #12142a);
+    border: 1px solid var(--glass-edge);
+    box-shadow: 0 0 40px rgba(110, 150, 255, 0.35);
+  }
+  .frame p { position: absolute; left: 24px; bottom: 18px; margin: 0; color: var(--text-dim); font-size: 15px; max-width: 70%; }
+  .rail {
+    position: absolute; top: 50%; right: 14px; transform: translateY(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 14px 10px; border-radius: 999px;
+    background: var(--glass); border: 1px solid var(--glass-edge);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  .rail-label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+  .swatches { display: flex; flex-direction: column; gap: 12px; }
+  .swatch {
+    position: relative; width: 34px; height: 34px; border-radius: 50%;
+    border: 2px solid transparent; padding: 0; cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #fff 0 8%, var(--c-light) 22%, var(--c) 60%, var(--c-dark) 100%);
+    box-shadow: 0 0 10px var(--c); transition: transform 0.15s ease;
+  }
+  .swatch[aria-pressed="true"] { border-color: #fff; transform: scale(1.15); }
+  .swatch::after {
+    content: ""; position: absolute; inset: -7px; border-radius: 50%;
+    background: conic-gradient(#fff calc(var(--fill, 0) * 1turn), transparent 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  }
+  .side { max-width: 320px; }
+  .side h1 { font-size: 30px; margin: 0 0 8px; }
+  .side p { color: var(--text-dim); line-height: 1.5; margin: 0 0 14px; }
+  .toggle {
+    font: 16px var(--font); color: var(--text); cursor: pointer;
+    background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 999px; padding: 8px 16px;
+  }
+  .dock { display: flex; justify-content: center; margin-top: 18px; }
+  .shutter {
+    width: 58px; height: 58px; border-radius: 50%; border: 4px solid #fff; cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #fff 0 10%, var(--wand) 55%);
+    box-shadow: 0 0 18px var(--wand);
+  }
+  .stroke { position: absolute; left: 40px; top: 50px; width: 52%; height: 52%; }
+</style>
+<link rel="stylesheet" href="palette.css" id="paintCss">
+</head>
+<body>
+<div class="wrap">
+  <div>
+  <div class="frame">
+    <svg class="stroke" viewBox="0 0 300 200" aria-hidden="true">
+      <path id="wandLine" d="M20 150 C 60 30, 140 30, 160 100 S 260 170, 285 50" fill="none" stroke-width="9" stroke-linecap="round"/>
+    </svg>
+    <div class="rail">
+      <span class="rail-label">Color</span>
+      <div class="swatches" id="swatches" role="group" aria-label="Wand color"></div>
+    </div>
+    <p>Rest the pointer on a color to watch the ring draw itself, or click.</p>
+  </div>
+  <div class="dock"><button class="shutter" type="button" aria-label="Take a photo"></button></div>
+  </div>
+  <div class="side">
+    <h1>Painted swatches</h1>
+    <p>Each color is a dab of thick oil paint with a brush smear pulled out of it. The wand's hover ring is a pencil loop that draws itself, then inks in gold with a few twinkles once the color is picked.</p>
+    <button class="toggle" id="toggle" type="button">Show the old swatches</button>
+  </div>
+</div>
+
+<script>
+  // the booth's color list and hover-to-pick, trimmed down for the preview
+  const COLORS = [
+    { name: "Blue", h: 206, s: 72 }, { name: "Green", h: 126, s: 68 }, { name: "Pink", h: 310, s: 78 },
+    { name: "Purple", h: 287, s: 65 }, { name: "Red", h: 353, s: 68 }, { name: "Gold", h: 44, s: 100 },
+    { name: "Silver", h: 220, s: 18 },
+  ];
+  const hsl = (c, l) => `hsl(${c.h} ${c.s}% ${l}%)`;
+  const line = document.getElementById("wandLine");
+  let color = COLORS[0];
+  function setColor(c) {
+    color = c;
+    line.setAttribute("stroke", hsl(c, 62));
+    document.documentElement.style.setProperty("--wand", hsl(c, 62));
+    line.style.filter = `drop-shadow(0 0 8px ${hsl(c, 60)})`;
+    for (const b of document.querySelectorAll(".swatch")) {
+      b.setAttribute("aria-pressed", b.dataset.name === c.name ? "true" : "false");
+      b.style.setProperty("--fill", 0);
+    }
+  }
+  const wrap = document.getElementById("swatches");
+  for (const c of COLORS) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "swatch"; b.dataset.name = c.name; b.title = c.name;
+    b.setAttribute("aria-label", c.name);
+    b.style.setProperty("--c", hsl(c, 58)); b.style.setProperty("--c-light", hsl(c, 78)); b.style.setProperty("--c-dark", hsl(c, 32));
+    b.addEventListener("click", () => setColor(c));
+    let t0 = 0, raf = 0;
+    b.addEventListener("pointerenter", () => {
+      if (c === color) return;
+      t0 = performance.now();
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / 700);
+        b.style.setProperty("--fill", k);
+        if (k >= 1) setColor(c); else raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    });
+    b.addEventListener("pointerleave", () => { cancelAnimationFrame(raf); b.style.setProperty("--fill", 0); });
+    wrap.appendChild(b);
+  }
+  setColor(COLORS[0]);
+
+  // compare against the glossy originals
+  const toggle = document.getElementById("toggle");
+  toggle.addEventListener("click", () => {
+    const old = !document.body.classList.toggle("painted-on");
+    for (const b of document.querySelectorAll(".swatch, .shutter")) b.classList.toggle("painted", !old);
+    toggle.textContent = old ? "Show the painted swatches" : "Show the old swatches";
+  });
+  document.body.classList.add("painted-on");
+</script>
+<script src="palette.js"></script>
+</body>
+</html>

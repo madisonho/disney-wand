@@ -1,0 +1,130 @@
+/* Watercolor wand swatches (see palette.js). Selectors carry .painted so they win over the
+   booth's own .swatch rules no matter which stylesheet loads first. They sit on the rail's
+   cream paper, so the rings are inked in navy rather than glowing. */
+
+.swatches:has(.swatch.painted) { gap: 10px; }
+
+.swatch.painted {
+  position: relative;
+  width: 44px; height: 40px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: var(--daub) center 42% / 112% auto no-repeat;
+  box-shadow: none;
+  transform: rotate(var(--tilt, 0deg));
+  transition: transform 0.35s cubic-bezier(0.3, 1.7, 0.5, 1), filter 0.3s ease;
+  filter: none;
+  overflow: visible;
+}
+.swatch.painted:hover { transform: rotate(calc(var(--tilt, 0deg) - 6deg)) scale(1.08); }
+.swatch.painted[aria-pressed="true"] {
+  border-color: transparent;
+  transform: rotate(var(--tilt, 0deg)) scale(1.14);
+  filter: saturate(1.1);
+}
+.swatch.painted:focus-visible { outline: none; }
+.swatch.painted:focus-visible { outline: 2px dashed rgba(31, 42, 72, 0.6); outline-offset: 6px; }
+/* the booth's conic fill ring is replaced by the sketched loop below */
+.swatch.painted::after { display: none; }
+
+.swatch:not(.painted) .pp-magic, .shutter:not(.painted) .pp-shutter-ring { display: none; }
+.pp-magic {
+  position: absolute;
+  inset: -9px;
+  width: calc(100% + 18px);
+  height: calc(100% + 18px);
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* pencil loop that draws itself as the wand hovers (driven by the booth's --fill) */
+.pp-hover {
+  stroke: rgba(31, 42, 72, 0.55);
+  stroke-width: 2.4;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: calc(1 - var(--fill, 0));
+  opacity: calc(var(--fill, 0) * 100);   /* hides the round-cap dot left at 0% */
+}
+
+/* the picked color sits on a soft highlight that slides along the rail (placed by palette.js) */
+.swatches:has(.pp-highlight) { position: relative; }
+.pp-highlight {
+  position: absolute;
+  left: -10px; right: -10px; top: 0;
+  height: 56px;
+  transform: translateY(calc(var(--y, 0px) - 50%));
+  border-radius: 16px 20px 15px 21px / 19px 15px 21px 16px;
+  background: rgba(31, 42, 72, 0.1);
+  box-shadow: inset 0 0 0 1.5px rgba(31, 42, 72, 0.35);
+  pointer-events: none;
+}
+.pp-has-highlight > .pp-highlight { transition: transform 0.28s cubic-bezier(0.3, 1.3, 0.5, 1); }
+.swatch.painted[aria-pressed="true"] .pp-hover { opacity: 0; }
+
+.pp-star {
+  fill: #fff7dd;
+  stroke: #ffe3a1;
+  stroke-width: 0.8;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 2.5px rgba(255, 225, 150, 0.95));
+}
+
+/* ---------- shutter ---------- */
+.shutter.painted {
+  position: relative;
+  border: 0;
+  border-radius: 50%;
+  background: var(--shutter-paint) center / 104% no-repeat;
+  box-shadow: none;
+  overflow: visible;
+  transition: transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+.shutter.painted:hover { transform: rotate(-8deg) scale(1.05); }
+.shutter.painted:active { transform: scale(0.9) rotate(6deg); }
+.shutter.painted.pp-swap { animation: pp-swirl 0.5s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.pp-shutter-ring {
+  position: absolute;
+  inset: -8px;
+  width: calc(100% + 16px);
+  height: calc(100% + 16px);
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: #1f2a48;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* camera icon: navy ink over a soft paper-colored halo, so it reads on every wash */
+.pp-shutter-ring .pp-camera { filter: none; stroke-linejoin: round; }
+.pp-shutter-ring .pp-cam-under { stroke: rgba(255, 250, 238, 0.55); stroke-width: 6.5; fill: none; }
+.pp-shutter-ring .pp-cam-under circle { fill: rgba(255, 250, 238, 0.55); }
+.pp-shutter-ring .pp-cam-ink { stroke: #1f2a48; stroke-width: 3; fill: none; }
+.pp-shutter-ring .pp-cam-ink circle { fill: #1f2a48; stroke-width: 0; }
+.pp-shutter-ring .pp-second { stroke-width: 1.4; opacity: 0.55; }
+.pp-shutter-ring .pp-star { animation: pp-twinkle 2.8s ease-in-out infinite; animation-delay: calc(var(--i) * 1.3s); }
+
+@keyframes pp-swirl { from { transform: rotate(-120deg) scale(0.85); } to { transform: none; } }
+@keyframes pp-twinkle {
+  0%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+  25% { opacity: var(--peak, 1); transform: scale(1) rotate(20deg); }
+  55% { opacity: calc(var(--peak, 1) * 0.85); transform: scale(0.8) rotate(35deg); }
+  80% { opacity: 0; transform: scale(0.4) rotate(45deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swatch.painted, .swatch.painted:hover { transition: none; }
+  .pp-has-highlight > .pp-highlight { transition: none; }
+  .shutter.painted, .shutter.painted.pp-swap { transition: none; animation: none; }
+  .pp-shutter-ring .pp-star { animation: none; opacity: 0.9; }
+}
+
+@media (max-width: 480px) {
+  .swatch.painted { width: 36px; height: 33px; }
+}

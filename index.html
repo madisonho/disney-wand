@@ -1,0 +1,2332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wand Booth</title>
+<link rel="icon" href="favicon.svg?v=black" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png?v=black" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=black">
+<style>
+  /* Waltograph: the copy installed on this computer, or fonts/waltograph42.otf next to the page */
+  @font-face {
+    font-family: "Waltograph";
+    src: local("Waltograph"), local("Waltograph Regular"), local("Waltograph-Regular"), local("Waltograph UI"),
+         url("fonts/waltograph42.otf") format("opentype");
+    font-display: swap;
+  }
+  /* Layout: a watercolor night sky fills the window; the mirrored camera sits in a glowing frame with the dock below.
+     The controls are torn pieces of cream watercolor paper laid on the painting, lettered in navy ink. */
+  :root {
+    --ink: #0b1030;
+    --glass: rgba(14, 18, 48, 0.55);
+    --glass-edge: rgba(255, 255, 255, 0.18);
+    --text: #f4f6ff;
+    --text-dim: rgba(244, 246, 255, 0.72);
+    --wand: hsl(205, 100%, 60%);
+    --wand-soft: hsla(205, 100%, 60%, 0.45);
+    --font: "Waltograph", "Chalkboard SE", cursive, sans-serif;
+    --paper: #f7f0e3;
+    --paper-ink: #1f2a48;
+    --paper-ink-dim: rgba(31, 42, 72, 0.74);
+    /* a line drawn by hand never closes into a perfect pill */
+    --wobble: 30px 20px 28px 18px / 22px 28px 18px 26px;
+    --rail-room: 104px;   /* the rail's paper is 76px wide; it sits 10px out from the frame */
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--font);
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  [hidden] { display: none !important; }
+
+  /* original watercolor art, painted by tools/paint_watercolor.py; bump ?v= whenever it's repainted */
+  .backdrop { position: fixed; inset: 0; background: #13284a url("art/backdrop.jpg?v=wc1") center / cover no-repeat; }
+  .booth {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-block: 16px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  /* camera + controls, centered */
+  .stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    /* leaves room either side for the color rail, which sits just outside the frame's right edge */
+    width: min(calc(100% - 2 * var(--rail-room)), calc((100vh - 220px) * 16 / 10));
+  }
+  .frame-wrap { position: relative; width: 100%; }
+  .frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: 24px;
+    overflow: hidden;
+    background: #05060f;
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.35),
+      0 0 50px 6px var(--wand-soft),
+      0 30px 80px rgba(0, 0, 0, 0.55);
+    transition: box-shadow 0.4s ease;
+  }
+  #stage { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #video { display: none; }
+
+
+  .dock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  /* a strip of torn paper with the status inked on it */
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    /* the image has 14px of shadow and torn edge all round; the negative margin keeps the layout as before */
+    padding: 23px 34px;
+    margin: -14px 0;
+    background: url("art/paper-hint.webp?v=wc1") center / 100% 100% no-repeat;
+    font-size: 14px;
+    color: var(--paper-ink-dim);
+    text-align: center;
+  }
+  .hint .dot { width: 9px; height: 9px; border-radius: 48% 52% 45% 55%; background: #a3abc2; flex: none; }
+  .hint.live .dot { background: #4f9e63; box-shadow: 0 0 0 2px rgba(79, 158, 99, 0.22); }
+
+  /* the camera bar: a torn piece of watercolor paper */
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* the image has 18px of shadow and torn edge all round */
+    padding: 29px 40px;
+    margin: -14px 0;
+    min-width: 336px;
+    background: url("art/paper-bar.webp?v=wc1") center / 100% 100% no-repeat;
+  }
+  /* vertical color rail inside the frame's right edge */
+  .rail {
+    position: absolute;
+    top: 50%;
+    /* just outside the camera frame, so it never covers the picture. The paper image carries 18px of
+       shadow and torn edge, so the paper itself starts 10px out from the frame. */
+    left: calc(100% - 8px);
+    transform: translateY(-50%);
+    transition: left 0.45s cubic-bezier(0.3, 1.3, 0.5, 1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 34px;
+    /* a tall strip of cream watercolor paper; the image carries its torn edge and 18px of shadow */
+    background: url("art/paper-rail.webp?v=wc1") center / 100% 100% no-repeat;
+  }
+  .rail-label {
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    color: var(--paper-ink);
+  }
+  .swatches { display: flex; flex-direction: column; gap: 12px; }
+  /* extra room between the painted colors so a fingertip lands clearly on one */
+  .rail .swatches:has(.swatch.painted) { gap: 18px; }
+  .swatch {
+    position: relative;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    padding: 0;
+    cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #fff 0 8%, var(--c-light) 22%, var(--c) 60%, var(--c-dark) 100%);
+    box-shadow: 0 0 10px var(--c);
+    transition: transform 0.15s ease;
+  }
+  .swatch:hover { transform: scale(1.1); }
+  .swatch[aria-pressed="true"] { border-color: #fff; transform: scale(1.15); }
+  /* ring that fills while the wand hovers over a color */
+  .swatch::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+    background: conic-gradient(#fff calc(var(--fill, 0) * 1turn), transparent 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+    pointer-events: none;
+  }
+
+  .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; }
+  .controls .pill { min-width: 88px; }
+  #clearBtn { justify-self: end; }
+  #modeBtn { justify-self: start; }
+  /* on/off switch at the foot of the color rail */
+  .switch {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
+    font: 500 11px var(--font); color: var(--paper-ink); white-space: nowrap;
+  }
+  .switch .track {
+    position: relative; width: 38px; height: 22px; border-radius: 999px;
+    background: rgba(31, 42, 72, 0.08); border: 1.5px solid var(--paper-ink);
+    transition: background 0.2s ease;
+  }
+  .switch .knob {
+    position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--paper-ink); box-shadow: none;
+    transition: transform 0.2s ease, background 0.2s ease;
+  }
+  .switch[aria-checked="true"] .track { background: var(--paper-ink); }
+  .switch[aria-checked="true"] .knob { transform: translateX(16px); background: var(--paper); }
+  /* fills while the finger holds over the switch */
+  .switch .track::after {
+    content: ""; position: absolute; left: -1px; bottom: -6px; height: 2px; border-radius: 2px;
+    width: calc(var(--fill, 0) * 40px); background: var(--paper-ink);
+  }
+  .switch:focus-visible .track { outline: 2px solid var(--paper-ink); outline-offset: 2px; }
+  /* buttons are inked by hand on paper: a wobbly outline, a wash of blue on hover */
+  .pill {
+    font: 500 15px var(--font);
+    color: var(--paper-ink);
+    background: #fbf6ec;
+    border: 2px solid var(--paper-ink);
+    padding: 7px 16px;
+    border-radius: var(--wobble);
+    box-shadow: 1px 2px 0 rgba(31, 42, 72, 0.22);
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease;
+  }
+  .pill:hover { background: #dfe7f5; transform: rotate(-1.2deg); }
+  .pill:active { transform: translateY(1px); box-shadow: 0 1px 0 rgba(31, 42, 72, 0.22); }
+  .pill[aria-pressed="true"] { background: var(--paper-ink); color: var(--paper); border-color: var(--paper-ink); }
+  .help-key { opacity: 0.7; white-space: nowrap; }
+  .shutter {
+    width: 58px; height: 58px;
+    border-radius: 50%;
+    border: 4px solid #fff;
+    background: radial-gradient(circle at 35% 30%, #fff 0 10%, var(--wand) 55%);
+    box-shadow: 0 0 18px var(--wand);
+    cursor: pointer;
+    flex: none;
+  }
+  .shutter:active { transform: scale(0.94); }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .bar button:focus-visible, .howto button:focus-visible { outline-color: var(--paper-ink); }
+
+  .countdown {
+    position: absolute; inset: 0; z-index: 3;
+    display: grid; place-items: center;
+    font-size: min(22vw, 130px);
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    pointer-events: none;
+  }
+  .flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  .flash.go { animation: flash 0.5s ease-out; }
+  @keyframes flash { from { opacity: 0.9; } to { opacity: 0; } }
+
+  .overlay {
+    position: fixed; inset: 0;
+    display: grid; place-items: center;
+    padding: 24px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px));
+    background: rgba(8, 18, 38, 0.62);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+    z-index: 5;
+  }
+  /* print screen: just the backdrop behind the strip, no camera or controls */
+  #photoView { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body.printing .booth { visibility: hidden; }
+  .primary {
+    font: 600 18px var(--font);
+    color: var(--paper);
+    background: var(--paper-ink);
+    border: 2px solid var(--paper-ink);
+    padding: 13px 28px;
+    border-radius: var(--wobble);
+    cursor: pointer;
+    box-shadow: 0 0 24px var(--wand-soft), 1px 3px 0 rgba(0, 0, 0, 0.25);
+  }
+  /* help: a storybook page of torn watercolor paper, inked in navy, with a cut-paper castle in the corner */
+  .howto {
+    position: relative;
+    width: min(880px, 100%); max-height: 100%; overflow-y: auto; display: grid; gap: 22px;
+    padding: 56px 66px 48px;
+    color: var(--paper-ink);
+    background: url("art/paper-page.webp?v=wc1") 0 0 / 100% 100% no-repeat;
+    scrollbar-width: thin;
+  }
+  .howto::after {
+    content: ""; position: absolute; top: 26px; right: 54px; width: 208px; height: 120px;
+    background: url("art/castle-vignette.png?v=wc1") center / contain no-repeat;
+    pointer-events: none;
+  }
+  .howto h2 { margin: 0; font-size: 42px; font-weight: 600; padding-right: 200px; }
+  .howto h2::after {
+    content: ""; display: block; width: 210px; height: 10px; margin-top: 2px;
+    background: url("art/ink-rule.png?v=wc1") left center / 100% 100% no-repeat;
+  }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
+  .steps li { padding: 20px 18px 22px; display: grid; gap: 7px; align-content: start; background: url("art/wash-1.png?v=wc1") center / 100% 100% no-repeat; }
+  .steps li:nth-child(2) { background-image: url("art/wash-2.png?v=wc1"); }
+  .steps li:nth-child(3) { background-image: url("art/wash-3.png?v=wc1"); }
+  .steps li:nth-child(4) { background-image: url("art/wash-4.png?v=wc1"); }
+  .steps .num {
+    width: 40px; height: 40px; display: grid; place-items: center;
+    color: var(--paper-ink); font-size: 19px; font-weight: 600;
+    background: url("palette/daubs/wc-shutter-blue.png?v=wc1") center / 100% 100% no-repeat;
+  }
+  .steps li:nth-child(2) .num { background-image: url("palette/daubs/wc-shutter-pink.png?v=wc1"); }
+  .steps li:nth-child(3) .num { background-image: url("palette/daubs/wc-shutter-gold.png?v=wc1"); }
+  .steps li:nth-child(4) .num { background-image: url("palette/daubs/wc-shutter-green.png?v=wc1"); }
+  .steps b { font-size: 20px; font-weight: 600; }
+  .steps span { color: var(--paper-ink-dim); font-size: 15px; line-height: 1.4; }
+  .howto .extra { margin: 0; color: var(--paper-ink-dim); font-size: 15px; }
+  .howto .extra b { color: var(--paper-ink); }
+  .howto p { margin: 0; color: var(--paper-ink-dim); font-size: 15px; line-height: 1.5; }
+  .howto .close { justify-self: end; }
+  @media (max-width: 640px) {
+    .howto { padding: 44px 34px 36px; }
+    .howto::after { display: none; }
+    .howto h2 { padding-right: 0; }
+  }
+
+  /* photo strip printing out of a booth slot */
+  .printer { display: grid; justify-items: center; gap: 22px; }
+  .slot {
+    width: min(360px, 78vw);
+    height: 14px;
+    border-radius: 7px;
+    background: linear-gradient(#000, #24243a);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 3px 6px rgba(0, 0, 0, 0.9);
+    position: relative;
+    z-index: 2;
+  }
+  .paper {
+    width: calc(min(360px, 78vw) - 24px);
+    margin-top: -29px; /* tuck the top of the strip under the slot */
+    height: min(70vh, calc((min(360px, 78vw) - 24px) * 3)); /* a tall 2x6 strip */
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+  }
+  .paper img {
+    height: 100%;
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+    transform: translateY(-101%);
+  }
+  .printing .paper img { animation: print 3.6s cubic-bezier(.4, 0, .2, 1) forwards; }
+  /* the strip feeds out in jerks, like a real booth printer */
+  @keyframes print {
+    0% { transform: translateY(-101%); }
+    25% { transform: translateY(-68%); }
+    33% { transform: translateY(-68%); }
+    58% { transform: translateY(-34%); }
+    66% { transform: translateY(-34%); }
+    100% { transform: translateY(0); }
+  }
+  .printer .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; align-items: center; opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+  .printed .row { opacity: 1; pointer-events: auto; }
+  .printer a.primary { text-decoration: none; }
+  .shot-count {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+    color: rgba(255, 255, 255, 0.8);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    font-size: 18px; z-index: 3; pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .printing .paper img { animation: none; transform: none; }
+  }
+
+  /* small maker's credit in the bottom corner, the same in both modes */
+  .credit {
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2;
+    font-size: 14px; font-weight: 600; color: rgba(31, 42, 72, 0.9);
+    /* a soft cream halo lifts the ink off the clouds behind it */
+    text-shadow: 0 0 6px rgba(255, 248, 236, 0.85), 0 0 2px rgba(255, 248, 236, 0.9);
+    pointer-events: none; user-select: none;
+  }
+  .credit a {
+    color: var(--paper-ink); text-decoration: underline;
+    text-decoration-color: rgba(31, 42, 72, 0.5); text-underline-offset: 3px;
+    pointer-events: auto;
+  }
+  .credit a:hover { color: var(--paper-ink); text-decoration-color: currentColor; }
+  .credit .sep { margin: 0 0.6em; opacity: 0.7; }
+  .credit { width: max-content; max-width: calc(100vw - 32px); text-align: center; line-height: 1.5; }
+  body.printing .credit { visibility: hidden; }
+
+  /* ID mode: the Disney Channel bumper look, a white set in widescreen */
+  body.id-mode .stack { width: min(calc(100% - 2 * var(--rail-room)), calc((100vh - 220px) * 16 / 9)); }
+  body.id-mode .frame {
+    aspect-ratio: 16 / 9;
+    background: #fff;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6), 0 0 50px 6px rgba(255, 236, 160, 0.5), 0 30px 80px rgba(0, 0, 0, 0.55);
+  }
+
+  /* a left swipe slides the rail in over the picture's right edge (112px = the paper and its shadow) */
+  .rail.rail-in { left: calc(100% - 112px); }
+  /* on narrow screens there's no room beside the frame, so the rail tucks inside its right edge again */
+  @media (max-width: 700px) {
+    :root { --rail-room: 0px; }
+    .rail { left: auto; right: 0; }
+  }
+  @media (max-width: 480px) {
+    .swatch { width: 28px; height: 28px; }
+    .swatches, .rail .swatches:has(.swatch.painted) { gap: 10px; }
+  }
+</style>
+<link rel="stylesheet" href="palette/palette.css?v=wc3">
+</head>
+<body class="id-mode">
+
+<video id="video" playsinline muted></video>
+<div class="backdrop" aria-hidden="true"></div>
+
+<main class="booth">
+ <div class="stack">
+  <div class="hint" id="hint"><span class="dot"></span><span id="hintText">Waking up the camera… one sec!</span><span class="help-key" id="helpKey">· ⌘K for help</span></div>
+  <!-- the camera frame, with the color rail just outside its right edge -->
+  <div class="frame-wrap">
+  <div class="frame" id="frame">
+    <canvas id="stage"></canvas>
+    <div class="countdown" id="countdown" hidden></div>
+    <div class="shot-count" id="shotCount" hidden></div>
+  </div>
+  <div class="rail" id="rail">
+    <span class="rail-label">Color</span>
+    <div class="swatches" id="swatches" role="group" aria-label="Wand color"></div>
+    <button class="switch" id="idBtn" type="button" role="switch" aria-checked="true" title="Disney Channel ID look: white set, solid wand line (snap, or I)" hidden>ID mode<span class="track"><span class="knob"></span></span></button>
+  </div>
+  </div>
+
+  <div class="dock" id="dock">
+    <div class="bar">
+      <div class="controls">
+        <button class="pill" id="clearBtn" type="button">Clear</button>
+        <button class="shutter" id="shutterBtn" type="button" aria-label="Take a photo"></button>
+        <button class="pill" id="modeBtn" type="button" title="Switch between hand and cursor (M)" aria-label="Hand mode: switch to cursor">Cursor</button>
+      </div>
+    </div>
+  </div>
+ </div>
+</main>
+
+<div class="credit">all your pics live locally in your browser<span class="sep" aria-hidden="true">·</span>created by <a href="https://www.instagram.com/madsinmaking/" target="_blank" rel="noopener">@madsinmaking</a><span class="sep" aria-hidden="true">·</span><a href="https://buymeacoffee.com/madsinmaking" target="_blank" rel="noopener">support project</a></div>
+
+<div class="flash" id="flash"></div>
+
+<div class="overlay" id="howView" hidden>
+  <div class="howto" role="dialog" aria-labelledby="howTitle">
+    <h2 id="howTitle">How it works</h2>
+    <ol class="steps">
+      <li><span class="num">1</span><b>Pick a color</b><span>Swipe an open palm left to bring the colors onto the picture, then hold your fingertip on a color until its ring fills.</span></li>
+      <li><span class="num">2</span><b>Fist, then point</b><span>Make a fist, then raise your pointer finger to start drawing.</span></li>
+      <li><span class="num">3</span><b>Open to let go</b><span>Open your hand or make a fist. Blow to send the sparkles flying.</span></li>
+      <li><span class="num">4</span><b>Take a photo</b><span>Rest your chin on one flat hand and hold, or press the round button. You get a strip of four.</span></li>
+    </ol>
+    <p class="extra">The dotted Disney ears are there to draw over. They fade once you finish a line and come back after <b>Clear</b>. The booth starts in ID mode, the Disney Channel bumper look: a white set, a solid wand line in your color, and the logo once you've drawn the ears. <b>Snap your fingers</b> to switch to the regular look, and snap again to come back. <b>Cursor</b> switches to drawing with the mouse, and <b>Hand</b> switches back. <b>Swipe an open palm right</b> to tuck the colors away again.</p>
+    <button class="pill close" id="howClose" type="button">Close</button>
+  </div>
+</div>
+
+
+<div class="overlay" id="photoView" hidden>
+  <div class="printer" id="printer">
+    <div class="slot" aria-hidden="true"></div>
+    <div class="paper"><img id="photoImg" alt="Your wand booth photo strip"></div>
+    <div class="row">
+      <a class="primary" id="saveLink" download="wand-booth.png" href="#">Save photo</a>
+      <button class="pill" id="backBtn" type="button">Back to the booth</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const MP_VERSION = "0.10.14";
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const SEG_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+
+// Wand colors, as hue/saturation. Tube shading is derived from these.
+const COLORS = [
+  { name: "Blue",   h: 206, s: 72 },
+  { name: "Green",  h: 126, s: 68 },
+  { name: "Pink",   h: 310, s: 78 },
+  { name: "Purple", h: 287, s: 65 },
+  { name: "Red",    h: 353, s: 68 },
+  { name: "Gold",   h: 44,  s: 100 },
+  { name: "Silver", h: 220, s: 18 },
+];
+
+// Drawing gesture: make a fist, then raise just the pointer finger. A finger counts as folded
+// or raised by how far its tip is from the wrist compared with its knuckle; the gap between
+// the two thresholds gives hysteresis.
+const FOLDED = 1.35;        // tip/knuckle distance from the wrist below this = folded
+const RAISED = 1.6;         // above this = raised
+const ARM_MS = 2500;        // a point must follow a fist within this long to start drawing
+const POINT_FRAMES = 3;     // frames in a row the point must hold before drawing starts
+const RELEASE_FRAMES = 3;   // frames in a row out of the point before letting go
+const TRIM_FRAMES = 2;      // on letting go, also drop this many frames before the hand changed shape
+const HAND_WARMUP_MS = 400; // ignore gestures while a hand is first being picked up
+const HAND_LOST_MS = 250;
+const DRAW_LOST_MS = 700;    // a hand mid-line gets longer, since a half-visible hand drops out for a moment
+const L_HOLD_MS = 1200;     // a chin resting on a flat hand this long takes a photo
+const MIN_STROKE_PX = 25;   // shorter strokes are tracking noise and get dropped
+const MAX_PARTICLES = 6000;
+
+const stage = document.getElementById("stage");
+const frameEl = document.getElementById("frame");
+const ctx = stage.getContext("2d");
+const video = document.getElementById("video");
+const hint = document.getElementById("hint");
+const hintText = document.getElementById("hintText");
+
+const cache = document.createElement("canvas"); // finished strokes
+const cctx = cache.getContext("2d");
+
+let W = 0, H = 0, DPR = 1;
+let color = COLORS[0];
+let strokes = [];          // finished strokes: { points, color }
+const active = new Map();  // hand key -> { pinching, x, y, stroke, lastSeen }
+let particles = [];
+let landmarker = null;
+let faceLandmarker = null;  // optional: for blowing the sparkles away and the chin-rest photo
+let cameraOn = false;
+let lastVideoTime = -1;
+let lastSegTime = -1;
+let lastFrame = performance.now();
+const sprites = new Map(); // color name -> { star, dot }
+
+// ---------- setup ----------
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  // measure the frame, not the canvas: the canvas is sized by CSS to fill it
+  const rect = frameEl.getBoundingClientRect();
+  W = rect.width;
+  H = rect.height;
+  for (const c of [stage, cache]) {
+    c.width = Math.round(W * DPR);
+    c.height = Math.round(H * DPR);
+  }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  cctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  redrawCache();
+}
+window.addEventListener("resize", resize);
+// fullscreen and other layout changes don't always fire a window resize
+new ResizeObserver(() => resize()).observe(frameEl);
+
+// ---------- pick a color by holding the wand tip over it ----------
+
+const HOVER_MS = 700;
+const PICK_SMOOTH = 0.3;   // the picking point eases this far toward the fingertip each frame
+const PICK_REACH = 0.75;   // a color is under the finger within this many swatch-widths of its center
+const PICK_STICK = 0.3;    // the color already under the finger gets this head start, so it only
+                           // hands over once the finger is clearly on the next one
+const PICK_KEEP = 0.6;     // the color you've already picked gets a bigger one, so a little drift
+                           // afterwards doesn't start picking its neighbor
+const PICK_GRACE_MS = 300; // a fill in progress survives the finger slipping off for this long
+const hover = { target: null, since: 0, done: null, over: null, lostAt: 0 };
+
+// The fingertip is matched to the nearest color's center rather than to the first box it
+// touches, using a steadier copy of the fingertip so tracking jitter doesn't hop between colors.
+function updateHoverPick(now) {
+  if (rail.hidden) return;
+  const sr = stage.getBoundingClientRect();
+  const targets = [...document.querySelectorAll(".swatch")];
+  let over = null, best = Infinity;
+  for (const h of active.values()) {
+    if (!h.isHand) continue;
+    h.px = h.px == null ? h.x : h.px + (h.x - h.px) * PICK_SMOOTH;
+    h.py = h.py == null ? h.y : h.py + (h.y - h.py) * PICK_SMOOTH;
+    if (h.pinching) continue;
+    for (const b of targets) {
+      const r = b.getBoundingClientRect();
+      // A fingertip can only pick a color while the rail is on the picture (swiped in, or on a
+      // narrow screen where it sits inside the frame). Tucked away beside it, the colors can't be picked by hand.
+      if (r.left >= sr.right) continue;
+      const d = Math.hypot(h.px + sr.left - (r.left + r.width / 2), h.py + sr.top - (r.top + r.height / 2)) /
+        (Math.max(r.width, r.height) || 1);
+      const lead = b.dataset.name === color.name ? PICK_KEEP : b === hover.over ? PICK_STICK : 0;
+      if (d < PICK_REACH + lead && d - lead < best) { over = b; best = d - lead; }
+    }
+  }
+  hover.over = over;
+  // a brief slip off the color being filled pauses it instead of starting over
+  if (hover.target && over !== hover.target) {
+    if (!hover.lostAt) hover.lostAt = now;
+    if (now - hover.lostAt < PICK_GRACE_MS) return;
+  }
+  if (hover.lostAt && over === hover.target) hover.since += now - hover.lostAt;   // the slip doesn't count
+  hover.lostAt = 0;
+  for (const b of targets) if (b !== over) b.style.setProperty("--fill", 0);
+  if (over !== hover.done) hover.done = null;
+  if (!over || over === hover.done || over.dataset.name === color.name) { hover.target = null; return; }
+  if (hover.target !== over) { hover.target = over; hover.since = now; }
+  const k = Math.min(1, (now - hover.since) / HOVER_MS);
+  over.style.setProperty("--fill", k);
+  if (k >= 1) {
+    setColor(COLORS.find((c) => c.name === over.dataset.name));
+    over.style.setProperty("--fill", 0);
+    hover.done = over;
+    hover.target = null;
+  }
+}
+
+// ID mode: the Disney Channel bumper look. White set, a thick solid tube, sparkles
+// that show up on white, and the logo once the ears are drawn. Strokes remember which look
+// they were drawn in, so switching modes doesn't restyle what's already on screen.
+let idMode = false;
+const brushSize = 1.55;    // a fairly bold line; strokes remember the size they were drawn with
+const ID_BRUSH = 2.7;      // the bumper line is much chunkier
+const currentBrush = () => (idMode ? ID_BRUSH : brushSize);
+function wandWidth(size = currentBrush()) {
+  return Math.max(10, Math.min(26, Math.min(W, H) * 0.022)) * size;
+}
+
+function hsl(c, l, a = 1) {
+  return `hsla(${c.h}, ${c.s}%, ${l}%, ${a})`;
+}
+
+function setColor(c) {
+  color = c;
+  const root = document.documentElement.style;
+  root.setProperty("--wand", hsl(c, 62));
+  root.setProperty("--wand-soft", hsl(c, 60, 0.45));
+  for (const b of document.querySelectorAll(".swatch")) {
+    b.setAttribute("aria-pressed", b.dataset.name === c.name ? "true" : "false");
+    b.style.setProperty("--fill", 0);
+  }
+}
+
+function buildSwatches() {
+  const wrap = document.getElementById("swatches");
+  for (const c of COLORS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch";
+    b.dataset.name = c.name;
+    b.title = c.name;
+    b.setAttribute("aria-label", c.name);
+    b.style.setProperty("--c", hsl(c, 58));
+    b.style.setProperty("--c-light", hsl(c, 78));
+    b.style.setProperty("--c-dark", hsl(c, 32));
+    b.addEventListener("click", () => setColor(c));
+    wrap.appendChild(b);
+  }
+  setColor(COLORS[0]);
+}
+
+// Pre-rendered sparkle sprites per color, so hundreds of sparkles stay cheap to draw.
+function getSprites(c) {
+  if (sprites.has(c.name)) return sprites.get(c.name);
+  const S = 64, m = S / 2;
+
+  const star = document.createElement("canvas");
+  star.width = star.height = S;
+  const s = star.getContext("2d");
+  const glow = s.createRadialGradient(m, m, 0, m, m, m);
+  glow.addColorStop(0, hsl(c, 85, 0.9));
+  glow.addColorStop(0.25, hsl(c, 65, 0.35));
+  glow.addColorStop(1, hsl(c, 60, 0));
+  s.fillStyle = glow;
+  s.fillRect(0, 0, S, S);
+  // a rare glint: bright pinpoint with hairline rays, not a chunky star
+  s.globalCompositeOperation = "lighter";
+  const ray = (dx, dy, len, wdt) => {
+    const lg = s.createLinearGradient(m - dx * len, m - dy * len, m + dx * len, m + dy * len);
+    lg.addColorStop(0, "rgba(255,255,255,0)");
+    lg.addColorStop(0.5, "rgba(255,255,255,0.95)");
+    lg.addColorStop(1, "rgba(255,255,255,0)");
+    s.strokeStyle = lg;
+    s.lineWidth = wdt;
+    s.beginPath();
+    s.moveTo(m - dx * len, m - dy * len);
+    s.lineTo(m + dx * len, m + dy * len);
+    s.stroke();
+  };
+  ray(1, 0, m * 0.95, 1.6);
+  ray(0, 1, m * 0.95, 1.6);
+  const pin = s.createRadialGradient(m, m, 0, m, m, m * 0.18);
+  pin.addColorStop(0, "#fff");
+  pin.addColorStop(1, "rgba(255,255,255,0)");
+  s.fillStyle = pin;
+  s.fillRect(0, 0, S, S);
+
+  const dot = document.createElement("canvas");
+  dot.width = dot.height = 16;
+  const d = dot.getContext("2d");
+  const g2 = d.createRadialGradient(8, 8, 0, 8, 8, 8);
+  g2.addColorStop(0, "rgba(255,255,255,1)");
+  g2.addColorStop(0.35, hsl(c, 75, 0.9));
+  g2.addColorStop(1, hsl(c, 60, 0));
+  d.fillStyle = g2;
+  d.fillRect(0, 0, 16, 16);
+
+  const out = { star, dot };
+  sprites.set(c.name, out);
+  return out;
+}
+
+// ID mode sparkles are drawn normally rather than added as light, since light added to a
+// white set just stays white. So they carry their own color: pale centers ringed in deeper
+// gold, star glints with colored rays, and big soft bokeh for the sparkle clouds.
+function getIdSprites(c) {
+  const key = "id-" + c.name;
+  if (sprites.has(key)) return sprites.get(key);
+  const S = 64, m = S / 2;
+
+  const star = document.createElement("canvas");
+  star.width = star.height = S;
+  const s = star.getContext("2d");
+  const glow = s.createRadialGradient(m, m, 0, m, m, m * 0.6);
+  glow.addColorStop(0, hsl(c, 80, 0.85));
+  glow.addColorStop(0.4, hsl(c, 60, 0.35));
+  glow.addColorStop(1, hsl(c, 55, 0));
+  s.fillStyle = glow;
+  s.fillRect(0, 0, S, S);
+  const ray = (dx, dy, len, wdt) => {
+    const lg = s.createLinearGradient(m - dx * len, m - dy * len, m + dx * len, m + dy * len);
+    lg.addColorStop(0, hsl(c, 45, 0));
+    lg.addColorStop(0.5, hsl(c, 50, 0.95));
+    lg.addColorStop(1, hsl(c, 45, 0));
+    s.strokeStyle = lg;
+    s.lineWidth = wdt;
+    s.beginPath();
+    s.moveTo(m - dx * len, m - dy * len);
+    s.lineTo(m + dx * len, m + dy * len);
+    s.stroke();
+  };
+  ray(1, 0, m * 0.95, 2);
+  ray(0, 1, m * 0.95, 2);
+  const pin = s.createRadialGradient(m, m, 0, m, m, m * 0.16);
+  pin.addColorStop(0, "#fff");
+  pin.addColorStop(1, hsl(c, 85, 0));
+  s.fillStyle = pin;
+  s.fillRect(0, 0, S, S);
+
+  const dot = document.createElement("canvas");
+  dot.width = dot.height = 16;
+  const d = dot.getContext("2d");
+  const g2 = d.createRadialGradient(8, 8, 0, 8, 8, 8);
+  g2.addColorStop(0, hsl(c, 92, 1));
+  g2.addColorStop(0.35, hsl(c, 58, 0.95));
+  g2.addColorStop(1, hsl(c, 55, 0));
+  d.fillStyle = g2;
+  d.fillRect(0, 0, 16, 16);
+
+  const bokeh = document.createElement("canvas");
+  bokeh.width = bokeh.height = S;
+  const b = bokeh.getContext("2d");
+  const g3 = b.createRadialGradient(m, m, 0, m, m, m);
+  g3.addColorStop(0, hsl(c, 82, 0.4));
+  g3.addColorStop(0.6, hsl(c, 75, 0.18));
+  g3.addColorStop(1, hsl(c, 75, 0));
+  b.fillStyle = g3;
+  b.fillRect(0, 0, S, S);
+
+  const out = { star, dot, bokeh };
+  sprites.set(key, out);
+  return out;
+}
+
+// ---------- wand stroke rendering ----------
+
+function tracePath(g, pts) {
+  g.beginPath();
+  g.moveTo(pts[0].x, pts[0].y);
+  if (pts.length === 1) { g.lineTo(pts[0].x + 0.1, pts[0].y); return; }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i].x + pts[i + 1].x) / 2;
+    const my = (pts[i].y + pts[i + 1].y) / 2;
+    g.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+  }
+  const last = pts[pts.length - 1];
+  g.lineTo(last.x, last.y);
+}
+
+// A glossy glowing tube: soft halo, dark rim, bright core, white specular line.
+function drawTube(g, pts, c) {
+  if (!pts.length) return;
+  if (pts.id) return drawSolidTube(g, pts, c);
+  const w = wandWidth(pts.size);
+  g.save();
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  tracePath(g, pts);
+
+  const layers = [
+    [w * 3.4, hsl(c, 65, 0.07)],
+    [w * 2.5, hsl(c, 65, 0.12)],
+    [w * 1.7, hsl(c, 68, 0.22)],
+    [w * 1.08, hsl(c, 34)],
+    [w * 0.84, hsl(c, 52)],
+    [w * 0.56, hsl(c, 68)],
+    [w * 0.28, hsl(c, 84)],
+  ];
+  for (const [lw, col] of layers) {
+    g.lineWidth = lw;
+    g.strokeStyle = col;
+    g.stroke();
+  }
+  // specular highlight, offset toward the top-left like light hitting a glass tube
+  g.translate(-w * 0.14, -w * 0.2);
+  tracePath(g, pts);
+  g.lineWidth = w * 0.14;
+  g.strokeStyle = "rgba(255,255,255,0.85)";
+  g.stroke();
+  g.restore();
+}
+
+// The ID mode line: an opaque, beveled tube like the bumpers, with no colored halo.
+// Dark rim, a body that brightens toward a pale core, and a white sheen on the lit side.
+function drawSolidTube(g, pts, c) {
+  const w = wandWidth(pts.size);
+  g.save();
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  tracePath(g, pts);
+  const layers = [
+    [w * 1.9, hsl(c, 75, 0.16)],   // faint warm haze just around the tube
+    [w * 1.08, hsl(c, 28)],
+    [w * 0.92, hsl(c, 42)],
+    [w * 0.72, hsl(c, 54)],
+    [w * 0.5, hsl(c, 66)],
+    [w * 0.26, hsl(c, 82)],
+  ];
+  for (const [lw, col] of layers) {
+    g.lineWidth = lw;
+    g.strokeStyle = col;
+    g.stroke();
+  }
+  g.translate(-w * 0.16, -w * 0.22);
+  tracePath(g, pts);
+  g.lineWidth = w * 0.12;
+  g.strokeStyle = "rgba(255,255,255,0.9)";
+  g.stroke();
+  g.restore();
+}
+
+// The bright streak trailing the wand tip while an ID mode line is being drawn.
+function drawComet(g, pts, c) {
+  const n = Math.min(16, pts.length);
+  if (n < 2) return;
+  const w = wandWidth(pts.size);
+  const start = pts.length - n;
+  g.save();
+  g.lineCap = "round";
+  g.shadowColor = hsl(c, 65, 0.9);
+  g.shadowBlur = w * 0.8;
+  for (let i = start + 1; i < pts.length; i++) {
+    const k = (i - start) / (n - 1);   // 0 at the tail, 1 at the tip
+    g.beginPath();
+    g.moveTo(pts[i - 1].x, pts[i - 1].y);
+    g.lineTo(pts[i].x, pts[i].y);
+    g.lineWidth = w * (0.5 + 1.1 * k);
+    g.strokeStyle = hsl(c, 86, 0.85 * k * k);
+    g.stroke();
+    g.lineWidth = w * (0.15 + 0.4 * k);
+    g.strokeStyle = `rgba(255,255,255,${0.9 * k})`;
+    g.stroke();
+  }
+  g.restore();
+}
+
+// Fine glitter left behind on a finished stroke, baked in once.
+function bakeGlitter(g, pts, c, seed) {
+  const w = wandWidth(pts.size);
+  let r = seed;
+  const rand = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  g.save();
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = 0; j < 2; j++) {
+      const a = rand() * Math.PI * 2;
+      const d = w * (pts.id ? 0.7 + rand() * 3 : 0.7 + rand() * 2.4);
+      if (pts.id) g.fillStyle = rand() < 0.5 ? hsl(c, 45, 0.8) : hsl(c, 68, 0.75);
+      else g.fillStyle = rand() < 0.5 ? "rgba(255,255,255,0.75)" : hsl(c, 75, 0.7);
+      const s = 0.6 + rand() * 1.4;
+      g.fillRect(pts[i].x + Math.cos(a) * d, pts[i].y + Math.sin(a) * d, s, s);
+    }
+  }
+  g.restore();
+}
+
+function redrawCache() {
+  cctx.clearRect(0, 0, W, H);
+  for (const s of strokes) {
+    drawTube(cctx, s.points, s.color);
+    bakeGlitter(cctx, s.points, s.color, s.seed);
+  }
+}
+
+// ---------- particles ----------
+
+// Fairy dust: lots of tiny specks hugging the line, thickest close to it,
+// with only the odd pinpoint glint.
+function dustSize(w) { return w * (0.07 + Math.random() ** 2 * 0.28); }
+
+function spawnAlong(stroke, x, y) {
+  if (particles.length > MAX_PARTICLES) return;
+  if (stroke.points.id) return spawnIdAlong(stroke, x, y);
+  const w = wandWidth(stroke.points.size);
+  for (let i = 0; i < 7; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = w * (0.15 + Math.random() ** 2 * 1.9);
+    const isStar = Math.random() < 0.035;
+    particles.push({
+      x: x + Math.cos(a) * d,
+      y: y + Math.sin(a) * d,
+      vx: 0, vy: 0,
+      size: isStar ? w * (0.9 + Math.random() * 0.7) : dustSize(w),
+      star: isStar,
+      color: stroke.color,
+      phase: Math.random() * Math.PI * 2,
+      speed: 3 + Math.random() * 14,
+      state: "attached",
+      owner: stroke,
+      idx: stroke.points.length - 1, // which point it belongs to, so a trimmed tail takes its dust too
+      life: 0, maxLife: Infinity,
+    });
+  }
+  // dust shed from the wand tip, drifting down
+  for (let i = 0; i < 4; i++) {
+    particles.push({
+      x: x + (Math.random() - 0.5) * w, y: y + (Math.random() - 0.5) * w,
+      vx: (Math.random() - 0.5) * 50,
+      vy: (Math.random() - 0.1) * 50,
+      size: dustSize(w),
+      star: false,
+      color: stroke.color,
+      phase: Math.random() * 6, speed: 6 + Math.random() * 10,
+      state: "drift",
+      life: 0, maxLife: 0.6 + Math.random() * 1.2,
+    });
+  }
+}
+
+// ID mode sparkles: a wider, denser cloud around the line, with soft bokeh and more glints,
+// like the sparkle haze in the bumpers.
+function spawnIdAlong(stroke, x, y) {
+  const w = wandWidth(stroke.points.size);
+  const add = (p) => particles.push({
+    vx: 0, vy: 0, color: stroke.color, id: true,
+    phase: Math.random() * Math.PI * 2, speed: 3 + Math.random() * 14,
+    state: "attached", owner: stroke, idx: stroke.points.length - 1,
+    life: 0, maxLife: Infinity, ...p,
+  });
+  for (let i = 0; i < 9; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = w * (0.2 + Math.random() ** 2 * 3.2);
+    const isStar = Math.random() < 0.06;
+    add({
+      x: x + Math.cos(a) * d, y: y + Math.sin(a) * d,
+      size: isStar ? w * (0.7 + Math.random() * 0.6) : dustSize(w) * 1.3,
+      star: isStar,
+    });
+  }
+  if (Math.random() < 0.35) {
+    const a = Math.random() * Math.PI * 2;
+    const d = w * (0.4 + Math.random() * 2.4);
+    add({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, size: w * (1.2 + Math.random() * 1.6), bokeh: true });
+  }
+  // dust shed from the wand tip, drifting down
+  for (let i = 0; i < 5; i++) {
+    add({
+      x: x + (Math.random() - 0.5) * w, y: y + (Math.random() - 0.5) * w,
+      vx: (Math.random() - 0.5) * 60, vy: (Math.random() - 0.1) * 60,
+      size: dustSize(w) * 1.3, speed: 6 + Math.random() * 10,
+      state: "drift", owner: undefined, idx: undefined, maxLife: 0.6 + Math.random() * 1.2,
+    });
+  }
+}
+
+function updateParticles(dt, t) {
+  const keep = [];
+  for (const p of particles) {
+    if (p.state !== "attached") {
+      p.life += dt;
+      if (p.life >= p.maxLife) continue;
+      const drag = p.state === "free" ? 0.92 : 0.96;
+      const f = Math.pow(drag, dt * 60);
+      p.vx *= f; p.vy *= f;
+      p.vy += (p.state === "free" ? -40 : 60) * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+    keep.push(p);
+  }
+  particles = keep;
+}
+
+// Regular sparkles are added as light; ID mode ones are painted on, so they show on white.
+function drawParticles(t) {
+  ctx.save();
+  for (const idPass of [false, true]) {
+    ctx.globalCompositeOperation = idPass ? "source-over" : "lighter";
+    for (const p of particles) {
+      if (!!p.id !== idPass) continue;
+      const tw = 0.5 + 0.5 * Math.sin(t * p.speed + p.phase);
+      let alpha = p.star ? 0.35 + 0.65 * tw : p.bokeh ? 0.5 + 0.3 * tw : 0.55 + 0.45 * tw;
+      let size = p.star ? p.size * (0.55 + 0.6 * tw) : p.size;
+      if (p.state !== "attached") {
+        const k = p.life / p.maxLife;
+        alpha *= 1 - k;
+      }
+      if (alpha <= 0.01) continue;
+      const spr = idPass ? getIdSprites(p.color) : getSprites(p.color);
+      ctx.globalAlpha = alpha;
+      const img = p.star ? spr.star : p.bokeh ? spr.bokeh : spr.dot;
+      ctx.drawImage(img, p.x - size / 2, p.y - size / 2, size, size);
+    }
+  }
+  ctx.restore();
+}
+
+// ---------- drawing input (hands or pointer) ----------
+
+function startStroke(key, x, y) {
+  const stroke = { points: [{ x, y }], color, seed: 1 + Math.floor(Math.random() * 1e6) };
+  stroke.points.size = currentBrush();
+  stroke.points.id = idMode;
+  const h = active.get(key) || {};
+  h.stroke = stroke;
+  active.set(key, h);
+  spawnAlong(stroke, x, y);
+}
+
+function extendStroke(key, x, y) {
+  const h = active.get(key);
+  if (!h || !h.stroke) return;
+  const pts = h.stroke.points;
+  const last = pts[pts.length - 1];
+  const d = Math.hypot(x - last.x, y - last.y);
+  if (d < 3) return;
+  // fill gaps on fast moves so sparkles stay evenly spread
+  const steps = Math.min(8, Math.floor(d / 14));
+  for (let i = 1; i <= steps; i++) {
+    const k = i / (steps + 1);
+    const ix = last.x + (x - last.x) * k, iy = last.y + (y - last.y) * k;
+    pts.push({ x: ix, y: iy });
+    spawnAlong(h.stroke, ix, iy);
+  }
+  pts.push({ x, y });
+  spawnAlong(h.stroke, x, y);
+}
+
+// Cut a stroke back to its first n points, along with the sparkles on the cut part.
+function trimStroke(key, n) {
+  const s = active.get(key)?.stroke;
+  if (!s || n >= s.points.length) return;
+  s.points.length = Math.max(1, n);
+  particles = particles.filter((p) => !(p.owner === s && p.idx >= s.points.length));
+}
+
+function endStroke(key) {
+  const h = active.get(key);
+  if (!h || !h.stroke) return;
+  const s = h.stroke;
+  h.stroke = null;
+  tracerShown = false; // the guide fades once someone finishes a line
+  let len = 0;
+  for (let i = 1; i < s.points.length; i++) {
+    len += Math.hypot(s.points[i].x - s.points[i - 1].x, s.points[i].y - s.points[i - 1].y);
+  }
+  if (len < MIN_STROKE_PX) {
+    // a blip, not a drawing: drop it and its sparkles
+    particles = particles.filter((p) => p.owner !== s);
+    return;
+  }
+  strokes.push(s);
+  drawTube(cctx, s.points, s.color);
+  bakeGlitter(cctx, s.points, s.color, s.seed);
+  settleSparkles(s);
+  // in ID mode, drawing most of the way around the ears brings in the logo, like the bumpers
+  if (s.points.id && len > earsLength() * 0.6) logoShown = true;
+}
+
+// ---------- running a line off the edge ----------
+
+// The tracker can't follow a fingertip off the screen: drawing toward an edge, the palm leaves
+// the camera first and the whole hand is lost a palm's length short of it. So when a drawing
+// hand is lost at an edge it was heading for, the line carries on straight, at the speed it was
+// going, until it's off the screen.
+const RUNOFF_WINDOW_MS = 160;  // how much recent motion sets the direction and speed
+const RUNOFF_LOST_MS = 90;     // a drawing hand missing this long at an edge runs its line off
+const runoffs = [];
+let runoffSeq = 0;
+
+// Which frame edges the hand reaches (or has gone past), from all its landmarks on screen.
+function edgesTouched(pts) {
+  const mg = Math.min(W, H) * 0.03;
+  const e = { left: false, right: false, top: false, bottom: false };
+  for (const p of pts) {
+    if (p.x < mg) e.left = true;
+    if (p.x > W - mg) e.right = true;
+    if (p.y < mg) e.top = true;
+    if (p.y > H - mg) e.bottom = true;
+  }
+  return e;
+}
+
+// Hands the line to a run-off if the hand was moving toward an edge it touches and the edge is
+// close along that direction. Returns whether it did.
+function runOff(key, h, now) {
+  const hist = h.hist || [];
+  if (!h.stroke || !h.edges || hist.length < 3) return false;
+  const a = hist[0], b = hist[hist.length - 1];
+  const dt = (b.t - a.t) / 1000;
+  if (now - b.t > 300 || dt < 0.03) return false;
+  let dx = b.x - a.x, dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  const speed = dist / dt;
+  if (speed < 120) return false;   // a slow or still finger isn't heading anywhere
+  dx /= dist; dy /= dist;
+  const e = h.edges;
+  const toward = (e.bottom && dy > 0.5) || (e.top && dy < -0.5) || (e.left && dx < -0.5) || (e.right && dx > 0.5);
+  if (!toward) return false;
+  const last = h.stroke.points[h.stroke.points.length - 1];
+  const tx = dx > 0 ? (W - last.x) / dx : dx < 0 ? -last.x / dx : Infinity;
+  const ty = dy > 0 ? (H - last.y) / dy : dy < 0 ? -last.y / dy : Infinity;
+  if (!(Math.min(tx, ty) < Math.min(W, H) * 0.5)) return false;
+  // the line keeps drawing under its own key until it's off the screen
+  const rk = "runoff-" + ++runoffSeq;
+  active.set(rk, { stroke: h.stroke });
+  runoffs.push({ key: rk, x: last.x, y: last.y, dx, dy, speed: Math.min(1800, Math.max(600, speed)) });
+  h.stroke = null;
+  h.pinching = false;
+  h.frameLens = [];
+  h.hist = [];
+  return true;
+}
+
+function updateRunoffs(dt) {
+  for (let i = runoffs.length - 1; i >= 0; i--) {
+    const r = runoffs[i];
+    const s = active.get(r.key)?.stroke;
+    if (!s) { runoffs.splice(i, 1); continue; }
+    r.x += r.dx * r.speed * dt;
+    r.y += r.dy * r.speed * dt;
+    extendStroke(r.key, r.x, r.y);
+    const w = wandWidth(s.points.size);   // go a line-width past the edge so the round end is hidden
+    if (r.x < -w || r.x > W + w || r.y < -w || r.y > H + w) {
+      endStroke(r.key);
+      active.delete(r.key);
+      runoffs.splice(i, 1);
+    }
+  }
+}
+
+// Letting go leaves the fairy dust where it is, still twinkling, as part of the drawing.
+function settleSparkles(stroke) {
+  for (const p of particles) {
+    if (p.owner !== stroke) continue;
+    p.owner = null;
+    p.stroke = stroke;
+  }
+}
+
+// The mouse draws in Cursor mode, or whenever hand tracking isn't running. In Hand mode only hands draw.
+let handMode = true;
+const mouseDraws = () => !landmarker || !handMode;
+stage.addEventListener("pointerdown", (e) => {
+  if (!mouseDraws()) return;
+  stage.setPointerCapture(e.pointerId);
+  startStroke("pointer", e.offsetX, e.offsetY);
+});
+stage.addEventListener("pointermove", (e) => {
+  if (!mouseDraws()) return;
+  const h = active.get("pointer") || {};
+  const L = Math.max(60, wandWidth() * 5);
+  const x = e.offsetX, y = e.offsetY;
+  Object.assign(h, { isPointer: true, x, y, bx: x + L * 0.45, by: y + L * 0.9 });
+  h.pinching = !!h.stroke;
+  active.set("pointer", h);
+  if (h.stroke) extendStroke("pointer", x, y);
+});
+stage.addEventListener("pointerleave", () => {
+  const h = active.get("pointer");
+  if (h && !h.stroke) active.delete("pointer");
+});
+for (const ev of ["pointerup", "pointercancel"]) {
+  stage.addEventListener(ev, () => endStroke("pointer"));
+}
+
+// Cover-fit the camera into the stage and return the mapping.
+function videoRect() {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const sc = Math.max(W / vw, H / vh);
+  const dw = vw * sc, dh = vh * sc;
+  return { dx: (W - dw) / 2, dy: (H - dh) / 2, dw, dh };
+}
+
+// One Euro filter (Casiez et al.): an adaptive low-pass filter for noisy tracking input.
+class OneEuro {
+  constructor(minCutoff = 1.0, beta = 0.015, dCutoff = 1.0) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
+    this.x = null; this.dx = 0; this.t = 0;
+  }
+  static alpha(cutoff, dt) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / dt);
+  }
+  filter(x, t) {
+    if (this.x === null) { this.x = x; this.t = t; return x; }
+    const dt = Math.max(1e-3, t - this.t);
+    this.t = t;
+    const dx = (x - this.x) / dt;
+    this.dx += OneEuro.alpha(this.dCutoff, dt) * (dx - this.dx);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    this.x += OneEuro.alpha(cutoff, dt) * (x - this.x);
+    return this.x;
+  }
+}
+
+function handleHands(result, now) {
+  const r = videoRect();
+  const seen = new Set();
+  const lms = result.landmarks || [];
+  for (let i = 0; i < lms.length; i++) {
+    const lm = lms[i];
+    const label = result.handednesses?.[i]?.[0]?.categoryName || "Hand";
+    const toScreen = (p) => ({ x: W - (r.dx + p.x * r.dw), y: r.dy + p.y * r.dh });
+    let key = "hand-" + label + (seen.has("hand-" + label) ? "-2" : "");
+    // With only part of the hand in view MediaPipe can flip left/right; keep a line going
+    // by handing this detection to the drawing hand whose fingertip is right here.
+    if (!active.get(key)?.stroke) {
+      const tip8 = toScreen(lm[8]);
+      for (const [k, o] of active) {
+        if (k !== key && o.isHand && o.stroke && !seen.has(k) &&
+            Math.hypot(o.x - tip8.x, o.y - tip8.y) < Math.min(W, H) * 0.25) { key = k; break; }
+      }
+    }
+    seen.add(key);
+
+    // Finger poses are measured in 3D so a finger pointing at the camera still reads as raised.
+    const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+    const d3 = (a, b) => Math.hypot((a.x - b.x) * vw, (a.y - b.y) * vh, (a.z - b.z) * vw);
+    const reach = (tip, knuckle) => d3(lm[0], lm[tip]) / (d3(lm[0], lm[knuckle]) || 1);
+    // curled: the fingertip has come back closer to the wrist than its middle joint
+    const curled = (tip, pip) => d3(lm[0], lm[tip]) < d3(lm[0], lm[pip]) * 1.1;
+    const down = (tip, pip, knuckle) => curled(tip, pip) || reach(tip, knuckle) < FOLDED;
+    const index = reach(8, 5);
+    const othersFolded = down(12, 10, 9) && down(16, 14, 13) && down(20, 18, 17);
+    // a fist is lenient: any pointer finger that isn't clearly raised counts as tucked in
+    const isFist = othersFolded && index < RAISED;
+    const isPoint = othersFolded && index > RAISED;
+    // An open palm, for swiping the color rail: at least three of the four fingers straight. Each
+    // finger is judged from its own joints, so a hand close to the camera with the wrist out of
+    // view still counts.
+    const fingerStraight = (k, p, t) => {
+      const a = { x: (lm[p].x - lm[k].x) * vw, y: (lm[p].y - lm[k].y) * vh, z: (lm[p].z - lm[k].z) * vw };
+      const b = { x: (lm[t].x - lm[p].x) * vw, y: (lm[t].y - lm[p].y) * vh, z: (lm[t].z - lm[p].z) * vw };
+      return (a.x * b.x + a.y * b.y + a.z * b.z) / ((Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z)) || 1) > 0.75;
+    };
+    const openFingers = [[5, 6, 8, 8], [9, 10, 12, 12], [13, 14, 16, 16], [17, 18, 20, 20]]
+      .filter(([k, p, t]) => fingerStraight(k, p, t) || reach(t, k) > RAISED).length;
+    const isOpen = openFingers >= 3 && !isFist && !isPoint;
+    // Once a line is going it continues until the pointer finger bends or another finger
+    // comes up. Both are judged from the finger's own joints, not the wrist, because with
+    // the fist out of frame MediaPipe only guesses where the wrist and folded fingers are.
+    const offFrame = (p) => p.x < -0.02 || p.x > 1.02 || p.y < -0.02 || p.y > 1.02;
+    const straight = (k, p, t) => {
+      const a = { x: (lm[p].x - lm[k].x) * vw, y: (lm[p].y - lm[k].y) * vh, z: (lm[p].z - lm[k].z) * vw };
+      const b = { x: (lm[t].x - lm[p].x) * vw, y: (lm[t].y - lm[p].y) * vh, z: (lm[t].z - lm[p].z) * vw };
+      const dot = a.x * b.x + a.y * b.y + a.z * b.z;
+      return dot / ((Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z)) || 1);
+    };
+    const indexUp = straight(5, 6, 8) > 0.5 && !offFrame(lm[8]);
+    // another finger counts as up only if we can see it and it's both straight and reaching out
+    const otherUp = [[12, 10, 9], [16, 14, 13], [20, 18, 17]].some(
+      ([t, p, k]) => !offFrame(lm[t]) && !offFrame(lm[p]) && straight(k, p, t) > 0.8 && reach(t, k) > RAISED);
+    const keepsDrawing = indexUp && !otherUp;
+
+    // Drawing follows MediaPipe's index fingertip (landmark 8) only, run through a One Euro
+    // filter: heavy smoothing when the hand is slow, light when it moves fast, so lines stay even.
+    const tip = toScreen(lm[8]), joint = toScreen(lm[6]);
+    const wrist = toScreen(lm[0]), mid = toScreen(lm[9]);
+    const palm = Math.hypot(wrist.x - mid.x, wrist.y - mid.y) || 1;
+
+    let h = active.get(key);
+    if (!h) {
+      h = {
+        pinching: false, firstSeen: now, fistAt: 0, pointFrames: 0, offFrames: 0,
+        fx: new OneEuro(0.8), fy: new OneEuro(0.8), dir: { x: 0, y: -1 },
+      };
+      active.set(key, h);
+    }
+    h.x = h.fx.filter(tip.x, now / 1000);
+    h.y = h.fy.filter(tip.y, now / 1000);
+    // The wand handle points back down the finger. Its direction is eased slowly because the
+    // finger can point at the camera, which makes the raw direction jumpy.
+    let dx = tip.x - joint.x, dy = tip.y - joint.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl > palm * 0.15) {
+      h.dir.x += (dx / dl - h.dir.x) * 0.15;
+      h.dir.y += (dy / dl - h.dir.y) * 0.15;
+      const n = Math.hypot(h.dir.x, h.dir.y) || 1;
+      h.dir.x /= n; h.dir.y /= n;
+    }
+    const wandLen = palm * 0.7;
+    h.bx = h.x - h.dir.x * wandLen;
+    h.by = h.y - h.dir.y * wandLen;
+    h.lastSeen = now;
+    h.isHand = true;
+    h.edges = edgesTouched(lm.map(toScreen));
+    h.isL = isLShape(lm, vw, vh);
+    h.shelf = flatHand(lm, d3) ? handBox(lm.map(toScreen)) : null;
+    if (!h.pinching && now - h.firstSeen > HAND_WARMUP_MS && detectSnap(h, (a, b) => d3(lm[a], lm[b]), now)) setIdMode(!idMode);
+
+    // h.pinching means "drawing" (the name predates the fist-then-point gesture)
+    if (isFist) h.fistAt = now;
+    h.pointing = isPoint || (h.pinching && keepsDrawing);
+    h.pointFrames = isPoint ? h.pointFrames + 1 : 0;
+    h.offFrames = (h.pinching ? keepsDrawing : isPoint) ? 0 : h.offFrames + 1;
+    const warm = now - h.firstSeen > HAND_WARMUP_MS;
+    const armed = h.fistAt && now - h.fistAt < ARM_MS;
+    // an L (thumb out to frame a photo) never brings up the wand or starts a line
+    h.needsFist = isPoint && !armed && !h.pinching && !h.isL;
+    h.readyToDraw = isPoint && armed && !h.isL;
+
+    if (!h.pinching && warm && h.readyToDraw && h.pointFrames >= POINT_FRAMES) {
+      h.pinching = true;
+      startStroke(key, h.x, h.y);
+      h.frameLens = [1];
+    } else if (h.pinching && h.offFrames >= RELEASE_FRAMES && runOff(key, h, now)) {
+      // the fingertip went off the edge mid-line: the line carries on off the screen
+    } else if (h.pinching && h.offFrames >= RELEASE_FRAMES) {
+      // The fingertip is already moving as the hand curls into a fist or opens into a palm,
+      // so cut the line back to just before the change instead of leaving a smudge.
+      const lens = h.frameLens || [];
+      const keep = lens[Math.max(0, lens.length - 1 - TRIM_FRAMES)];
+      if (keep) trimStroke(key, keep);
+      h.pinching = false;
+      h.frameLens = [];
+      endStroke(key);
+    } else if (h.pinching && h.offFrames === 0) {
+      extendStroke(key, h.x, h.y);
+      // recent fingertip positions, for carrying the line on if the hand leaves the frame
+      (h.hist ||= []).push({ x: h.x, y: h.y, t: now });
+      while (h.hist.length > 2 && now - h.hist[0].t > RUNOFF_WINDOW_MS) h.hist.shift();
+      // remember how long the line was at each good frame, for trimming on release
+      (h.frameLens ||= []).push(h.stroke.points.length);
+      if (h.frameLens.length > 10) h.frameLens.shift();
+    }
+
+    // Swipe an open palm left or right to move the color rail onto the picture and back off. Not
+    // while drawing or about to draw, not right after a line ends (moving the hand away isn't
+    // a swipe), and not with the flat hand of the chin-rest photo.
+    if (h.wasDrawing && !h.pinching) h.lineEndedAt = now;
+    h.wasDrawing = h.pinching;
+    const palmC = toScreen({ x: (lm[0].x + lm[5].x + lm[17].x) / 3, y: (lm[0].y + lm[5].y + lm[17].y) / 3 });
+    const swipeOk = now - h.firstSeen > SWIPE_WARMUP_MS && isOpen && !h.pinching && !h.readyToDraw &&
+      !h.shelf && !lStart &&
+      !shooting && howView.hidden && photoView.hidden;
+    const swipe = detectSwipe(h, swipeOk, palmC.x, palmC.y, palm, now);
+    if (swipe) setRailIn(swipe === "left");   // the screen is mirrored, so this is your left too
+  }
+  // hands that left the frame let go of their stroke
+  for (const [key, h] of active) {
+    if (!h.isHand) continue;
+    // A hand drawing toward an edge is usually lost while its fingertip is still on screen:
+    // the palm leaves first and the tracker needs the palm. Carry the line on off the edge.
+    if (h.stroke && now - h.lastSeen > RUNOFF_LOST_MS && runOff(key, h, now)) {
+      active.delete(key);
+      continue;
+    }
+    if (now - h.lastSeen > (h.stroke ? DRAW_LOST_MS : HAND_LOST_MS)) {
+      if (h.pinching) endStroke(key);
+      active.delete(key);
+    }
+  }
+  updateLPhoto(now);
+  const count = [...active.values()].filter((h) => h.isHand).length;
+  if (count) {
+    hint.classList.add("live");
+    const needsFist = [...active.values()].some((h) => h.isHand && h.needsFist);
+    hintText.textContent = needsFist
+      ? "Ooh, make a FIST first! Then pop up your pointer finger."
+      : "HAND FOUND !!! Fist, then point a finger up to draw. Open your hand or make a fist to stop!";
+  } else {
+    hint.classList.remove("live");
+    hintText.textContent = "Hold a hand up to the camera… I'm ready when you are :)";
+  }
+}
+
+// ---------- swipe an open palm to move the color rail ----------
+
+// An open palm moving left slides the rail in over the picture's right edge; moving right slides
+// it back out beside the picture. Up and down do nothing. The distance is in palm lengths, capped
+// at a share of the picture's width, so a hand right up close to the camera (a huge palm on
+// screen) doesn't have to sweep further than the picture is wide.
+const SWIPE_PALMS = 1.0;          // the palm travels sideways at least this many palm lengths...
+const SWIPE_FRAME = 0.12;         // ...or this share of the picture's width, whichever is less...
+const SWIPE_MS = 450;             // ...within this long
+const SWIPE_STRAIGHT = 1.3;       // ...and mostly sideways: this many times its up-down travel
+const SWIPE_WARMUP_MS = 200;      // a hand that just came into view can swipe this soon
+const SWIPE_OPEN_MS = 100;        // the palm has to be open this long before a swipe counts
+const SWIPE_AFTER_LINE_MS = 700;  // no swipes this soon after a line ends
+const SWIPE_COOLDOWN_MS = 450;    // between swipes the same way
+// After a swipe the hand usually swings back the other way. That swing is ignored until the hand
+// has paused for a moment (or this long has passed), so swiping the rail in doesn't tuck it right
+// back out, but a deliberate swipe back with the same hand still works.
+const SWIPE_BACK_MS = 1000;
+const SWIPE_SETTLE_MS = 250;      // a pause this long after a swipe frees the other direction
+let lastSwipe = { at: 0, dir: "", settled: true };
+
+// Returns "left", "right" or "". ok: the palm is open and free to swipe (not drawing).
+function detectSwipe(h, ok, x, y, palm, now) {
+  if (!ok || h.pinching) { h.openSince = 0; h.swipeHist = []; return ""; }
+  if (!h.openSince) h.openSince = now;
+  const hist = (h.swipeHist ||= []);
+  hist.push({ x, y, t: now });
+  while (hist.length > 1 && now - hist[0].t > SWIPE_MS) hist.shift();
+  const need = Math.min(palm * SWIPE_PALMS, W * SWIPE_FRAME);
+  // has the hand paused since the last swipe? (little travel over the last moment)
+  if (!lastSwipe.settled) {
+    const recent = hist.filter((p) => now - p.t <= SWIPE_SETTLE_MS);
+    if (recent.length > 1 && now - recent[0].t >= SWIPE_SETTLE_MS * 0.7 &&
+        Math.abs(x - recent[0].x) < need * 0.15) lastSwipe.settled = true;
+  }
+  if (now - h.openSince < SWIPE_OPEN_MS || now - (h.lineEndedAt || 0) < SWIPE_AFTER_LINE_MS) return "";
+  const dy = y - hist[0].y, dx = x - hist[0].x;
+  let dir = "";
+  if (Math.abs(dx) >= need && Math.abs(dx) >= Math.abs(dy) * SWIPE_STRAIGHT) dir = dx > 0 ? "right" : "left";
+  if (!dir) return "";
+  const back = lastSwipe.dir && lastSwipe.dir !== dir;
+  if (back ? !lastSwipe.settled && now - lastSwipe.at < SWIPE_BACK_MS : now - lastSwipe.at < SWIPE_COOLDOWN_MS) return "";
+  lastSwipe = { at: now, dir, settled: false };
+  h.swipeHist = [];
+  return dir;
+}
+
+// The rail sits beside the picture; a left swipe brings it in over the picture's edge.
+function setRailIn(on) {
+  rail.classList.toggle("rail-in", on);
+}
+
+// ---------- snap your fingers for ID mode ----------
+
+// A snap: the thumb and middle fingertips press together, then the middle finger flicks
+// down into the palm. Opening a fist doesn't count, since there the middle finger moves
+// away from the wrist rather than toward it.
+const SNAP_GAP = 0.4;        // thumb and middle tips this close (in palm lengths) is the setup
+const SNAP_SPLIT = 0.7;      // ...and this far apart afterwards
+const SNAP_DROP = 0.3;       // the middle tip has to come this much closer to the wrist
+const SNAP_WINDOW_MS = 350;  // the flick has to follow the setup within this long
+const SNAP_COOLDOWN_MS = 1500;
+let lastSnap = 0;
+
+function detectSnap(h, dist, now) {
+  const palm = dist(0, 9) || 1;
+  const gap = dist(4, 12) / palm;
+  const reachMid = dist(0, 12) / palm;
+  if (gap < SNAP_GAP && reachMid > 0.9) {
+    h.snapSetFrames = (h.snapSetFrames || 0) + 1;
+    if (h.snapSetFrames >= 2) h.snapSet = { at: now, reach: reachMid };
+    return false;
+  }
+  h.snapSetFrames = 0;
+  const set = h.snapSet;
+  if (!set || now - set.at > SNAP_WINDOW_MS) { h.snapSet = null; return false; }
+  if (gap > SNAP_SPLIT && reachMid < set.reach - SNAP_DROP && now - lastSnap > SNAP_COOLDOWN_MS) {
+    h.snapSet = null;
+    lastSnap = now;
+    return true;
+  }
+  return false;
+}
+
+// ---------- hands-free photo: rest your chin on a flat hand ----------
+
+// A flat hand: at least three fingers stretched out, and the hand lying sideways rather than
+// pointing up, like a shelf under the chin.
+function flatHand(lm, d3) {
+  const palm = d3(lm[0], lm[9]) || 1;
+  const out = [8, 12, 16, 20].filter((t) => d3(lm[0], lm[t]) > palm * 1.5).length >= 3;
+  if (!out) return false;
+  const dx = (lm[9].x - lm[0].x) * (video.videoWidth || 1280);
+  const dy = (lm[9].y - lm[0].y) * (video.videoHeight || 720);
+  return Math.abs(dx) > Math.abs(dy) * 1.5;
+}
+
+function handBox(pts) {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), top: Math.min(...ys) };
+}
+
+// The face as last seen by the face tracker, in screen coordinates.
+let face = null;
+
+// The pose: a flat hand just under the chin, reaching across it.
+function chinRest(hands, now) {
+  if (!face || now - face.at > 500) return null;
+  const { chin, width: fw } = face;
+  return hands.find((h) => h.shelf && !h.pinching &&
+    h.shelf.top > chin.y - fw * 0.2 && h.shelf.top < chin.y + fw * 0.6 &&
+    h.shelf.x0 < chin.x - fw * 0.1 && h.shelf.x1 > chin.x + fw * 0.1) || null;
+}
+
+// An L: thumb and pointer finger straight and roughly at a right angle, middle finger folded.
+// It no longer takes photos, but an L never brings up the wand.
+function isLShape(lm, vw, vh) {
+  const P = (i) => [lm[i].x * vw, lm[i].y * vh, (lm[i].z || 0) * vw];
+  const d = (a, b) => { const p = P(a), q = P(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  const palm = d(0, 9) || 1;
+  const indexStraight = d(5, 8) > 0.85 * (d(5, 6) + d(6, 7) + d(7, 8)) && d(0, 8) > palm * 1.4;
+  const thumbOut = d(2, 4) > 0.8 * (d(2, 3) + d(3, 4)) && d(4, 5) > palm * 0.5;
+  const middleFolded = d(0, 12) < palm * 1.3;
+  if (!indexStraight || !thumbOut || !middleFolded) return false;
+  const t = P(4), t0 = P(2), i = P(8), i0 = P(5);
+  const ax = t[0] - t0[0], ay = t[1] - t0[1], bx = i[0] - i0[0], by = i[1] - i0[1];
+  const deg = Math.acos((ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1)) * 180 / Math.PI;
+  return deg > 55 && deg < 125;
+}
+
+let lStart = 0;        // when the chin rest started, 0 when it isn't held
+let lArmed = true;     // must drop the pose after a photo before it can fire again
+let lProgress = 0;
+
+function updateLPhoto(now) {
+  const hands = [...active.values()].filter((h) => h.isHand && now - h.lastSeen < HAND_LOST_MS);
+  const ready = !shooting && howView.hidden && photoView.hidden;
+  const posed = chinRest(hands, now);
+  if (!posed || !ready) {
+    lStart = 0;
+    lProgress = 0;
+    if (!posed) lArmed = true;
+    return;
+  }
+  if (!lArmed) return;
+  if (!lStart) lStart = now;
+  lProgress = Math.min(1, (now - lStart) / L_HOLD_MS);
+  if (lProgress >= 1) {
+    lArmed = false;
+    lStart = 0;
+    lProgress = 0;
+    takePhoto();
+  }
+}
+
+// The Disney ears draw themselves in, thin, around your face while the chin rest is held.
+function drawLCue() {
+  if (!lProgress || !face) return;
+  const { chin, top, width: fw } = face;
+  const x0 = chin.x - fw * 0.9, x1 = chin.x + fw * 0.9;
+  const y0 = top - fw * 0.7, y1 = chin.y;
+  if (x1 - x0 < 30 || y1 - y0 < 30) return;
+  const shape = earsShape(0);
+  const b = bounds(shape);
+  const fit = Math.min((x1 - x0) / (b.maxX - b.minX), (y1 - y0) / (b.maxY - b.minY));
+  const ox = (x0 + x1) / 2 - ((b.minX + b.maxX) / 2) * fit;
+  const oy = (y0 + y1) / 2 - ((b.minY + b.maxY) / 2) * fit;
+  const pts = shape.map(([x, y]) => [ox + x * fit, oy + y * fit]);
+  pts.push(pts[0]);
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let left = lProgress * total;
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.shadowColor = hsl(color, 62);
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length && left > 0; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+    const len = Math.hypot(bx - ax, by - ay);
+    const k = Math.min(1, left / len);
+    ctx.lineTo(ax + (bx - ax) * k, ay + (by - ay) * k);
+    left -= len;
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- blow the sparkles away ----------
+
+// A blow is read from the face alone, so the booth never asks for the microphone: lips pursed or
+// rounded (MediaPipe's mouthPucker / mouthFunnel face shapes) and held, with the lips parted in a
+// small "o" but the mouth not hanging open. Pursed lips that stay closed never count. Puffed cheeks are the surest sign of blowing, so they set it off sooner. Holding the shape
+// for a moment keeps a quick "ooh" from counting, and blowing is off during the photo countdown
+// so a kiss for the camera doesn't scatter the drawing. One blow sends all the dust flying away
+// from the mouth.
+const BLOW_HOLD_MS = 350;       // lips pursed this long counts as a blow
+const BLOW_PUFF_HOLD_MS = 150;  // sooner when the cheeks are puffed too
+const BLOW_LIP_GAP = 0.08;      // the lips must be apart by at least this much of the mouth's width
+let faceTick = false;
+let pursedSince = 0;
+
+function handleFace(result, now) {
+  const shapes = result.faceBlendshapes?.[0]?.categories;
+  const lm = result.faceLandmarks?.[0];
+  if (lm) {
+    const r = videoRect();
+    const S = (p) => ({ x: W - (r.dx + p.x * r.dw), y: r.dy + p.y * r.dh });
+    const chin = S(lm[152]), left = S(lm[234]), right = S(lm[454]);
+    face = { chin, top: S(lm[10]).y, width: Math.hypot(left.x - right.x, left.y - right.y), at: now };
+  }
+  if (shooting || !shapes || !lm) { pursedSince = 0; return; }
+  const score = (name) => shapes.find((c) => c.categoryName === name)?.score || 0;
+  // the gap between the inner lips (13 top, 14 bottom) against the mouth's corners (61, 291)
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const dist = (a, b) => Math.hypot((lm[a].x - lm[b].x) * vw, (lm[a].y - lm[b].y) * vh);
+  const gap = dist(13, 14), wide = dist(61, 291) || 1;
+  const lipsApart = gap / wide > BLOW_LIP_GAP;
+  const pursed = (score("mouthPucker") > 0.55 || score("mouthFunnel") > 0.35) && score("jawOpen") < 0.4;
+  if (!pursed || !lipsApart) { pursedSince = 0; return; }
+  if (!pursedSince) pursedSince = now;
+  const hold = score("cheekPuff") > 0.3 ? BLOW_PUFF_HOLD_MS : BLOW_HOLD_MS;
+  if (now - pursedSince < hold) return;
+  const r = videoRect();
+  const mx = W - (r.dx + ((lm[13].x + lm[14].x) / 2) * r.dw);
+  const my = r.dy + ((lm[13].y + lm[14].y) / 2) * r.dh;
+  blowAway(mx, my);
+}
+
+function blowAway(mx, my) {
+  // one blow sends every sparkle on screen flying, each away from the mouth
+  for (const p of particles) {
+    if (p.state !== "attached") continue;
+    let dx = p.x - mx, dy = p.y - my;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    const speed = 200 + Math.random() * 380;
+    p.vx = (dx + (Math.random() - 0.5) * 0.8) * speed;
+    p.vy = (dy + (Math.random() - 0.5) * 0.8) * speed - 60;
+    p.state = "free";
+    p.stroke = null;
+    p.owner = null;
+    p.life = 0;
+    p.maxLife = 1 + Math.random() * 1.2;
+  }
+}
+
+// ---------- render loop ----------
+
+// ---------- ID mode: you on a white set ----------
+
+// MediaPipe's selfie segmenter finds the person in each camera frame. The frame it looked at
+// is cut out with its mask right away, so the cutout and the mask always line up.
+let segmenter = null;
+let segLoading = false;
+let vision = null;           // { mod, files } once hand tracking has loaded MediaPipe
+const maskCanvas = document.createElement("canvas");
+const mctx = maskCanvas.getContext("2d");
+const personCanvas = document.createElement("canvas");
+const pctx = personCanvas.getContext("2d");
+let personReady = false;
+
+async function ensureSegmenter() {
+  if (segmenter || segLoading || !vision) return;
+  segLoading = true;
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: SEG_MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    outputConfidenceMasks: true,
+    outputCategoryMask: false,
+  });
+  try {
+    try {
+      segmenter = await vision.mod.ImageSegmenter.createFromOptions(vision.files, opts("GPU"));
+    } catch {
+      segmenter = await vision.mod.ImageSegmenter.createFromOptions(vision.files, opts("CPU"));
+    }
+  } catch (e) {
+    console.warn("Background removal unavailable; ID mode keeps your room in view", e);
+  }
+  segLoading = false;
+}
+
+function segmentFrame(now) {
+  const res = segmenter.segmentForVideo(video, now);
+  const masks = res.confidenceMasks || [];
+  // the selfie model gives one mask, the person; multi-class models put background first
+  const mask = masks.length > 1 ? masks[1] : masks[0];
+  if (mask) {
+    const mw = mask.width, mh = mask.height;
+    const conf = mask.getAsFloat32Array();
+    if (maskCanvas.width !== mw || maskCanvas.height !== mh) { maskCanvas.width = mw; maskCanvas.height = mh; }
+    const img = mctx.createImageData(mw, mh);
+    for (let i = 0; i < conf.length; i++) {
+      // a soft but fairly tight edge: below 0.3 is set, above 0.7 is you
+      const a = Math.min(1, Math.max(0, (conf[i] - 0.3) / 0.4));
+      img.data[i * 4 + 3] = a * a * (3 - 2 * a) * 255;
+    }
+    mctx.putImageData(img, 0, 0);
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (personCanvas.width !== vw || personCanvas.height !== vh) { personCanvas.width = vw; personCanvas.height = vh; }
+    pctx.globalCompositeOperation = "source-over";
+    pctx.clearRect(0, 0, vw, vh);
+    pctx.drawImage(video, 0, 0, vw, vh);
+    pctx.globalCompositeOperation = "destination-in";
+    pctx.drawImage(maskCanvas, 0, 0, vw, vh);   // scaling the small mask up feathers the edge
+    personReady = true;
+  }
+  for (const m of masks) m.close();
+}
+
+// The bumper set: bright off-white, a touch warmer toward the edges.
+function drawWhiteSet() {
+  const g = ctx.createRadialGradient(W * 0.6, H * 0.4, 0, W * 0.6, H * 0.4, Math.max(W, H) * 0.8);
+  g.addColorStop(0, "#ffffff");
+  g.addColorStop(0.6, "#fdfcf7");
+  g.addColorStop(1, "#efebdf");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawBackground() {
+  if (idMode && cameraOn && video.readyState >= 2) {
+    const r = videoRect();
+    const cutout = segmenter && personReady;   // until the segmenter loads, your room stays
+    if (cutout) drawWhiteSet();
+    ctx.save();
+    ctx.translate(W, 0);
+    ctx.scale(-1, 1);
+    if (cutout) ctx.filter = "brightness(1.1) contrast(1.04) saturate(1.06)";  // high-key, like a lit studio
+    ctx.drawImage(cutout ? personCanvas : video, r.dx, r.dy, r.dw, r.dh);
+    ctx.restore();
+    return;
+  }
+  if (idMode && !cameraOn) { drawWhiteSet(); return; }
+  if (cameraOn && video.readyState >= 2) {
+    const r = videoRect();
+    ctx.save();
+    ctx.translate(W, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, r.dx, r.dy, r.dw, r.dh);
+    ctx.restore();
+  } else {
+    const g = ctx.createRadialGradient(W / 2, H * 0.35, 0, W / 2, H * 0.35, Math.max(W, H));
+    g.addColorStop(0, "#26357f");
+    g.addColorStop(1, "#0b1030");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// The wand from the Disney Channel bumpers: a long, slender rod of glowing color glass,
+// deeper at its edges and bright down the middle, with a fine white gloss line and a few
+// quiet sparkles near the tip. Runs from the handle toward its glowing tip at (x, y); the
+// rod reaches well past (bx, by) so it reads long and elegant.
+function drawWand(h, t) {
+  const w = wandWidth();
+  const len0 = Math.hypot(h.x - h.bx, h.y - h.by) || 1;
+  const nx = (h.x - h.bx) / len0, ny = (h.y - h.by) / len0;
+  const len = len0 * 1.8;
+  const hx = h.x - nx * len, hy = h.y - ny * len;  // handle end
+  const px = -ny, py = nx;                         // across the rod
+  const thick = Math.max(7, w * 0.62);
+  const rod = (width, style, off = 0) => {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(hx + px * off, hy + py * off);
+    ctx.lineTo(h.x + px * off, h.y + py * off);
+    ctx.stroke();
+  };
+
+  ctx.save();
+  ctx.lineCap = "round";
+  // soft halo in the wand color
+  ctx.shadowColor = hsl(color, 62);
+  ctx.shadowBlur = thick * 1.6;
+  rod(thick, hsl(color, 55, 0.45));
+  ctx.shadowBlur = 0;
+  // glass body: deeper color at the edges, lit and paler through the middle
+  const half = thick / 2;
+  const g = ctx.createLinearGradient(h.x + px * half, h.y + py * half, h.x - px * half, h.y - py * half);
+  g.addColorStop(0, hsl(color, 38, 0.95));
+  g.addColorStop(0.3, hsl(color, 58, 0.88));
+  g.addColorStop(0.5, hsl(color, 80, 0.75));
+  g.addColorStop(0.7, hsl(color, 60, 0.88));
+  g.addColorStop(1, hsl(color, 36, 0.95));
+  rod(thick, g);
+  // fine white gloss line along the lit side
+  rod(Math.max(1, thick * 0.18), "rgba(255,255,255,0.8)", -thick * 0.18);
+
+  // a few quiet sparkles drifting up the top third of the rod
+  const spr = idMode ? getIdSprites(color) : getSprites(color);
+  const a0 = ctx.globalAlpha; // the wand's fade in/out, set by the caller
+  ctx.globalCompositeOperation = idMode ? "source-over" : "lighter";
+  for (let i = 0; i < 3; i++) {
+    const u = 0.68 + ((i / 3 + t * 0.08) % 1) * 0.3;
+    const tw = 0.5 + 0.5 * Math.sin(t * 4 + i * 2.1);
+    const s = thick * (0.8 + 0.8 * tw);
+    const sx = hx + nx * len * u, sy = hy + ny * len * u;
+    ctx.globalAlpha = a0 * (0.2 + 0.5 * tw);
+    ctx.drawImage(spr.dot, sx - s / 2, sy - s / 2, s, s);
+  }
+  ctx.globalAlpha = a0;
+  ctx.globalCompositeOperation = "source-over";
+
+  // glowing tip, bigger and pulsing while drawing
+  const s = h.pinching ? w * (2.4 + 0.4 * Math.sin(t * 14)) : w * (1.5 + 0.15 * Math.sin(t * 5));
+  ctx.drawImage(spr.star, h.x - s / 2, h.y - s / 2, s, s);
+  ctx.restore();
+}
+
+// A hand's wand only shows once a fist has turned into a raised pointer finger (or while
+// drawing), fading in and out. A plain pointing hand or an L for a photo gets no wand.
+function drawCursors(t) {
+  for (const h of active.values()) {
+    if (h.isPointer) { drawWand(h, t); continue; }
+    if (!h.isHand) continue;
+    const want = h.readyToDraw || h.pinching ? 1 : 0;
+    h.wandAlpha = (h.wandAlpha || 0) + (want - (h.wandAlpha || 0)) * 0.25;
+    if (h.wandAlpha < 0.02) continue;
+    ctx.save();
+    ctx.globalAlpha = h.wandAlpha;
+    drawWand(h, t);
+    ctx.restore();
+  }
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const t = now / 1000;
+
+  if ((landmarker || faceLandmarker) && cameraOn && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    try {
+      if (landmarker && handMode) handleHands(landmarker.detectForVideo(video, now), now);
+      if (faceLandmarker && (faceTick = !faceTick)) handleFace(faceLandmarker.detectForVideo(video, now), now);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  if (idMode && segmenter && cameraOn && video.readyState >= 2 && video.currentTime !== lastSegTime) {
+    lastSegTime = video.currentTime;
+    try { segmentFrame(now); } catch (err) { console.error(err); }
+  }
+
+  updateRunoffs(dt);
+  updateParticles(dt, t);
+  updateHoverPick(now);
+  render(t);
+  requestAnimationFrame(frame);
+}
+
+// ---------- tracer guide: the Disney Channel ears as one dotted stroke ----------
+
+let snapping = false;
+
+// Outline of a head circle plus two ear circles, walked like the logo is drawn:
+// up the left side, over the left ear, across the top, over the right ear, down the right.
+// Placed like the Disney Channel bumpers: big, tilted, anchored bottom-left and running off
+// the left and bottom edges, so the person stands on the right.
+// The ears silhouette (head circle plus two ear circles) as one closed outline, around the
+// origin, tilted by `tiltDeg`. Callers scale it into place.
+function earsShape(tiltDeg) {
+  const R = 100, cx = 0, cy = 0;
+  const tilt = tiltDeg * Math.PI / 180;
+  const cos = Math.cos(tilt), sin = Math.sin(tilt);
+  const d = R * 0.95, re = R * 0.62;
+  const D = Math.hypot(d, d);
+  const a = (R * R - re * re + D * D) / (2 * D);
+  const spread = Math.atan2(Math.sqrt(R * R - a * a), a);
+  const pts = [];
+  const arc = (ox, oy, r, from, to) => {
+    const n = Math.max(8, Math.ceil(Math.abs(to - from) * r / 6));
+    for (let i = 0; i <= n; i++) {
+      const t = from + (to - from) * i / n;
+      pts.push([ox + Math.cos(t) * r, oy + Math.sin(t) * r]);
+    }
+  };
+  const deg = Math.PI / 180;
+  const ear = (dir, enter, exit) => {
+    const ex = cx + Math.cos(dir) * D, ey = cy + Math.sin(dir) * D;
+    const ang = (h) => Math.atan2(cy + Math.sin(h) * R - ey, cx + Math.cos(h) * R - ex);
+    let from = ang(enter), to = ang(exit);
+    while (to <= from) to += Math.PI * 2;
+    arc(ex, ey, re, from, to);
+  };
+  const L = 225 * deg, Rt = 315 * deg;
+  arc(cx, cy, R, 90 * deg, L - spread);
+  ear(L, L - spread, L + spread);
+  arc(cx, cy, R, L + spread, Rt - spread);
+  ear(Rt, Rt - spread, Rt + spread);
+  arc(cx, cy, R, Rt + spread, 450 * deg);
+  return pts.map(([x, y]) => [x * cos - y * sin, x * sin + y * cos]);
+}
+
+function bounds(pts) {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+// The trace guide: tilted like the Disney Channel bumpers, tucked into the bottom-left corner.
+// In ID mode it's sized like the bumpers: the ears fill the left side of the frame and the
+// bottom of the head runs off the bottom edge, leaving the right side for you.
+function earsLayout() {
+  const out = earsShape(12);   // a gentle tilt, like the bumpers
+  const { minX, minY, maxY } = bounds(out);
+  const m = idMode ? W * 0.02 : H * 0.05;
+  const fit = (H * (idMode ? 0.85 : 0.48)) / (maxY - minY);   // ID mode: big, but leaves room for you
+  const bottom = idMode ? H * 1.24 : H - m;   // ID mode: the head runs well off the bottom
+  const map = ([x, y]) => [m + (x - minX) * fit, bottom - (maxY - y) * fit];
+  const [cx, cy] = map([0, 0]);              // the head circle's center
+  return { pts: out.map(map), cx, cy, R: 100 * fit };
+}
+const earsPath = () => earsLayout().pts;
+
+function earsLength() {
+  const pts = earsPath();
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return len;
+}
+
+// The logo the bumpers end on: "Disney" in the Waltograph script with CHANNEL beneath it,
+// sitting in the lower part of the head. It fades in once the ears are drawn.
+let logoShown = false;
+let logoAlpha = 0;
+// The logo's script is Waltograph (fonts/waltograph-logo.otf, see fonts/waltograph.txt), loaded
+// under its own name so only the logo uses it and the booth's own text stays as it is.
+let logoFont = null;
+function loadLogoFont() {
+  if (logoFont) return;
+  logoFont = new FontFace("Waltograph Logo", 'url("fonts/waltograph-logo.otf")');
+  logoFont.load().then((f) => document.fonts.add(f)).catch((e) => console.warn("Logo font didn't load", e));
+}
+function drawLogo() {
+  logoAlpha += ((idMode && logoShown ? 1 : 0) - logoAlpha) * 0.08;
+  if (logoAlpha < 0.01) return;
+  const { cx, cy, R } = earsLayout();
+  ctx.save();
+  ctx.globalAlpha = logoAlpha;
+  ctx.fillStyle = "#121212";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  // Each word is sized to a set width, so the logo keeps its proportions whichever font
+  // loads. Placed like the bumpers: "Disney" across the middle of the head, CHANNEL tucked
+  // under its right half.
+  const fitFont = (text, font, width) => {
+    ctx.font = `100px ${font}`;
+    return `${Math.round(100 * width / ctx.measureText(text).width)}px ${font}`;
+  };
+  // Bigger and bolder than the bumper logo, to sit with ID mode's chunkier wand line. The fonts
+  // come in one weight, so each word is also traced with a matching outline to thicken it.
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.lineJoin = "round";
+  const bold = (text, x, y, weight) => {
+    ctx.lineWidth = weight;
+    ctx.strokeText(text, x, y);
+    ctx.fillText(text, x, y);
+  };
+  ctx.font = fitFont("Disney", '"Waltograph Logo", "Waltograph", "Chalkboard SE", cursive', R * 1.5);
+  // follows the head, but never lower than the bumpers have it, so CHANNEL stays on screen
+  const yChannel = Math.min(cy + R * 0.27, H * 0.9);
+  bold("Disney", cx + R * 0.06, yChannel - R * 0.3, R * 0.03);
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${(R * 0.008).toFixed(1)}px`;
+  ctx.font = fitFont("CHANNEL", '"Arial Black", "Helvetica Neue", Arial, sans-serif', R * 0.92);
+  bold("CHANNEL", cx + R * 0.16, yChannel, R * 0.012);
+  ctx.restore();
+}
+
+function drawTracer(t) {
+  const pts = earsPath();
+  ctx.save();
+  ctx.globalAlpha = tracerAlpha;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  // same width as the wand line, so tracing over it lines up
+  const w = wandWidth();
+  // white disappears on the ID mode set, so there the guide is a faint wash of the wand color
+  ctx.strokeStyle = idMode ? hsl(color, 50, 0.14) : "rgba(255, 255, 255, 0.18)";
+  ctx.lineWidth = w * 1.08;
+  ctx.stroke();
+  ctx.setLineDash([1, w * 0.9]);
+  ctx.lineDashOffset = -t * 30;
+  ctx.strokeStyle = idMode ? hsl(color, 45, 0.75) : "rgba(255, 255, 255, 0.95)";
+  ctx.shadowColor = hsl(color, 62);
+  ctx.shadowBlur = 10;
+  ctx.lineWidth = w * 0.4;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The guide stays up while a line is being drawn, fades once it's finished, and comes back when
+// the frame is empty again (Clear or undo) or the mode is switched.
+let tracerShown = true;
+let tracerAlpha = 1;
+
+function render(t) {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  const drawing = [...active.values()].some((h) => h.stroke);
+  if (!strokes.length && !drawing) tracerShown = true;
+  tracerAlpha += ((tracerShown ? 1 : 0) - tracerAlpha) * 0.12;
+  if (tracerAlpha > 0.01 && !snapping) drawTracer(t);
+  if (cache.width && cache.height) ctx.drawImage(cache, 0, 0, W, H);  // empty if the page loaded hidden
+  for (const h of active.values()) {
+    if (h.stroke) drawTube(ctx, h.stroke.points, h.stroke.color);
+  }
+  drawParticles(t);
+  for (const h of active.values()) {
+    if (h.stroke && h.stroke.points.id) drawComet(ctx, h.stroke.points, h.stroke.color);
+  }
+  drawLogo();
+  drawCursors(t);
+  if (!snapping) drawLCue();
+}
+
+// ---------- camera + tracking ----------
+
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+    audio: false,
+  });
+  video.srcObject = stream;
+  await video.play();
+  cameraOn = true;
+}
+
+async function loadTracker() {
+  hintText.textContent = "Summoning the hand magic… :)";
+  const mod = await import(`${MP_URL}/vision_bundle.mjs`);
+  const { FilesetResolver, HandLandmarker } = mod;
+  const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  vision = { mod, files };
+  if (idMode) ensureSegmenter();
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    numHands: 2,
+    minHandDetectionConfidence: 0.7,
+    minHandPresenceConfidence: 0.4, // keep tracking a hand that's only partly in view
+    minTrackingConfidence: 0.4,
+  });
+  try {
+    landmarker = await HandLandmarker.createFromOptions(files, opts("GPU"));
+  } catch {
+    landmarker = await HandLandmarker.createFromOptions(files, opts("CPU"));
+  }
+  hintText.textContent = "Hold a hand up to the camera… I'm ready when you are :)";
+  loadFaceTracker(files).catch((e) => console.warn("Face tracking unavailable, blowing is off", e));
+}
+
+async function loadFaceTracker(files) {
+  const { FaceLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    numFaces: 1,
+    outputFaceBlendshapes: true,
+  });
+  try {
+    faceLandmarker = await FaceLandmarker.createFromOptions(files, opts("GPU"));
+  } catch {
+    faceLandmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
+  }
+}
+
+// The booth boots straight in: ask for the camera on load, fall back to the mouse if it's refused.
+async function boot() {
+  try {
+    await startCamera();
+  } catch (e) {
+    console.error(e);
+    hint.classList.add("live");
+    hintText.textContent = "Camera is blocked :( Allow it in your browser and reload, or draw with the mouse!";
+    return;
+  }
+  try {
+    await loadTracker();
+    stage.style.cursor = "none";
+    active.delete("pointer");
+  } catch (e) {
+    console.error(e);
+    hint.classList.add("live");
+    hintText.textContent = "Uh oh, hand tracking didn't load :( Check your connection and reload. The mouse still draws!";
+  }
+}
+
+// ---------- controls ----------
+
+function undo() {
+  const gone = strokes.pop();
+  if (gone) particles = particles.filter((p) => p.stroke !== gone);
+  if (!strokes.length) logoShown = false;
+  redrawCache();
+}
+document.getElementById("clearBtn").addEventListener("click", () => {
+  strokes = [];
+  logoShown = false;
+  particles = particles.filter((p) => p.owner); // keep sparkles on strokes still being drawn
+  redrawCache();
+});
+
+const countdownEl = document.getElementById("countdown");
+const flashEl = document.getElementById("flash");
+let shooting = false;
+
+const SHOTS = 4;
+const shotCountEl = document.getElementById("shotCount");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function snap() {
+  snapping = true;
+  render(performance.now() / 1000);
+  snapping = false;
+  const c = document.createElement("canvas");
+  c.width = stage.width;
+  c.height = stage.height;
+  c.getContext("2d").drawImage(stage, 0, 0);
+  flashEl.classList.remove("go");
+  void flashEl.offsetWidth;
+  flashEl.classList.add("go");
+  return c;
+}
+
+// Lay the shots out top to bottom on a classic 2x6 booth strip (exactly 1:3, so it prints
+// on strip paper or two-up on a 4x6). Thin borders hug the photos and the date sits in the
+// foot. Each shot is center-cropped to whatever frame fills the strip for SHOTS photos.
+function buildStrip(shots) {
+  const W = 1200, H = 3600;          // 2x6 in at 600 dpi
+  const side = 60, top = 60, gap = 36, foot = 420;
+  const n = shots.length;
+  const shotW = W - 2 * side;
+  const shotH = Math.round((H - top - foot - (n - 1) * gap) / n);
+  const strip = document.createElement("canvas");
+  strip.width = W;
+  strip.height = H;
+  const g = strip.getContext("2d");
+  g.fillStyle = "#0e0e16";
+  g.fillRect(0, 0, W, H);
+  shots.forEach((shot, i) => {
+    const y = top + i * (shotH + gap);
+    // center-crop the camera frame to the slot's shape
+    const want = shotW / shotH;
+    let sw = shot.width, sh = shot.height;
+    if (sw / sh > want) sw = Math.round(sh * want); else sh = Math.round(sw / want);
+    g.drawImage(shot, (shot.width - sw) / 2, (shot.height - sh) / 2, sw, sh, side, y, shotW, shotH);
+  });
+  g.fillStyle = "rgba(255,255,255,0.55)";
+  g.font = '120px "Waltograph", "Chalkboard SE", cursive';
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  const date = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  g.fillText(date, W / 2, H - foot / 2 + 10);
+  return withDpi(strip.toDataURL("image/png"), W / STRIP_IN);
+}
+
+// Stamp the PNG with its print resolution (a pHYs chunk right after IHDR), so Preview,
+// Photos and print shops treat the 1200x3600 file as 2x6 inches instead of a poster.
+const STRIP_IN = 2;
+function withDpi(dataUrl, dpi) {
+  const bin = atob(dataUrl.split(",")[1]);
+  const png = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  const ppm = Math.round(dpi / 0.0254);
+  const chunk = new Uint8Array(21);
+  const dv = new DataView(chunk.buffer);
+  dv.setUint32(0, 9);
+  chunk.set([112, 72, 89, 115], 4);   // "pHYs"
+  dv.setUint32(8, ppm);
+  dv.setUint32(12, ppm);
+  chunk[16] = 1;                       // unit: meters
+  dv.setUint32(17, crc32(chunk.subarray(4, 17)));
+  const out = new Uint8Array(png.length + 21);
+  out.set(png.subarray(0, 33));        // signature + IHDR
+  out.set(chunk, 33);
+  out.set(png.subarray(33), 54);
+  let s = "";
+  for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+  return "data:image/png;base64," + btoa(s);
+}
+let crcTable;
+function crc32(bytes) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// put a finished strip on the print screen and the Save link
+function showStrip(url) {
+  document.getElementById("photoImg").src = url;
+  document.getElementById("saveLink").href = url;
+}
+
+async function countdown() {
+  for (const n of [3, 2, 1]) {
+    countdownEl.textContent = n;
+    countdownEl.hidden = false;
+    await sleep(800);
+  }
+  countdownEl.hidden = true;
+}
+
+async function takePhoto() {
+  if (shooting) return;
+  shooting = true;
+  const shots = [];
+  for (let i = 1; i <= SHOTS; i++) {
+    shotCountEl.textContent = `${i} of ${SHOTS}`;
+    shotCountEl.hidden = false;
+    await countdown();
+    shots.push(snap());
+    if (i < SHOTS) await sleep(700);
+  }
+  shotCountEl.hidden = true;
+  try { await document.fonts.load('34px "Waltograph"'); } catch {}
+  showStrip(buildStrip(shots));
+
+  const img = document.getElementById("photoImg");
+  const link = document.getElementById("saveLink");
+  link.download = `wand-booth-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+
+  await sleep(400);
+  const printer = document.getElementById("printer");
+  printer.classList.remove("printing", "printed");
+  photoView.hidden = false;
+  document.body.classList.add("printing");
+  void printer.offsetWidth;
+  printer.classList.add("printing");
+  const done = () => { printer.classList.add("printed"); shooting = false; };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) done();
+  else img.addEventListener("animationend", done, { once: true });
+}
+
+document.getElementById("shutterBtn").addEventListener("click", takePhoto);
+function closePhoto() {
+  photoView.hidden = true;
+  document.body.classList.remove("printing");
+  shooting = false;
+}
+document.getElementById("backBtn").addEventListener("click", closePhoto);
+const howView = document.getElementById("howView");
+const photoView = document.getElementById("photoView");
+const rail = document.getElementById("rail");
+const modeBtn = document.getElementById("modeBtn");
+function setHandMode(on) {
+  handMode = on;
+  // let go of whatever the other input was drawing
+  for (const [key, h] of active) {
+    if (on ? h.isPointer : h.isHand) {
+      if (h.stroke) endStroke(key);
+      active.delete(key);
+    }
+  }
+  // the label names the mode a click switches into
+  modeBtn.textContent = on ? "Cursor" : "Hand";
+  modeBtn.setAttribute("aria-label", on ? "Hand mode: switch to cursor" : "Cursor mode: switch to hand");
+  stage.style.cursor = "none"; // the wand drawn on the canvas is the cursor
+  if (!on) {
+    hint.classList.add("live");
+    hintText.textContent = "CURSOR MODE !! Click and drag to draw :p";
+  }
+}
+modeBtn.addEventListener("click", () => setHandMode(!handMode));
+
+// ID mode keeps whatever color you had and loads background removal the first time it's
+// turned on.
+const idBtn = document.getElementById("idBtn");
+function setIdMode(on) {
+  idMode = on;
+  idBtn.setAttribute("aria-checked", String(on));
+  document.body.classList.toggle("id-mode", on);
+  tracerShown = true;   // the ears outline comes back when switching either way
+  if (on) {
+    loadLogoFont();
+    personReady = false;   // don't flash an old cutout from the last time
+    ensureSegmenter();
+  } else {
+    logoShown = false;
+  }
+}
+idBtn.addEventListener("click", () => setIdMode(!idMode));
+setIdMode(true);   // the booth opens in ID mode; a snap (or I) switches to the regular look
+
+if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
+  document.getElementById("helpKey").textContent = "· Ctrl+K for help";
+}
+document.getElementById("howClose").addEventListener("click", () => { howView.hidden = true; });
+
+function stepColor(d) {
+  const i = COLORS.indexOf(color);
+  setColor(COLORS[(i + d + COLORS.length) % COLORS.length]);
+}
+
+window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    howView.hidden = !howView.hidden;
+    return;
+  }
+  if (e.key === "Escape") {
+    howView.hidden = true;
+    if (!photoView.hidden) closePhoto();
+    return;
+  }
+  if (!howView.hidden || !photoView.hidden) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    undo();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === "Space" || e.key === "Enter") {
+    e.preventDefault();
+    takePhoto();
+  } else if (/^[1-9]$/.test(e.key) && COLORS[+e.key - 1]) {
+    setColor(COLORS[+e.key - 1]);
+  } else if (e.key === "]" || e.key === "ArrowDown") {
+    e.preventDefault();
+    stepColor(1);
+  } else if (e.key === "[" || e.key === "ArrowUp") {
+    e.preventDefault();
+    stepColor(-1);
+  } else if (e.key.toLowerCase() === "m") {
+    setHandMode(!handMode);
+  } else if (e.key.toLowerCase() === "p") {
+    rail.hidden = !rail.hidden;
+  } else if (e.key.toLowerCase() === "i") {
+    setIdMode(!idMode);
+  } else if (e.key.toLowerCase() === "l" && idMode) {
+    logoShown = !logoShown;
+  }
+});
+
+buildSwatches();
+resize();
+requestAnimationFrame(frame);
+boot();
+</script>
+<script src="palette/palette.js?v=wc3"></script>
+</body>
+</html>
